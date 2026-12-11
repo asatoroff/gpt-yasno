@@ -356,7 +356,7 @@ private fun DialogApp() {
                 ZipInputStream(archive.inputStream().buffered()).use { zip ->
                     while (true) {
                         val entry = zip.nextEntry ?: break
-                        val entryName = entry.name.replace('\\\\', '/')
+                        val entryName = entry.name
                         val name = entryName.substringAfter('/', "")
                         if (name.isNotBlank()) {
                             val out = File(tempDir, name)
