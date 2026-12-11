@@ -1,0 +1,19 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="512dp"
+    android:height="512dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path android:fillColor="#10143B" android:pathData="M0,0h512v512h-512z"/>
+    <path android:fillColor="#17245A" android:pathData="M48,16h416a32,32 0,0 1,32 32v416a32,32 0,0 1,-32 32h-416a32,32 0,0 1,-32 -32v-416a32,32 0,0 1,32 -32z"/>
+    <path android:fillColor="#09234D" android:strokeColor="#36CFFF" android:strokeWidth="10" android:pathData="M48,20h416a28,28 0,0 1,28 28v416a28,28 0,0 1,-28 28h-416a28,28 0,0 1,-28 -28v-416a28,28 0,0 1,28 -28z"/>
+    <path android:fillColor="#F4F7FF" android:pathData="M316,78h111a48,48 0,0 1,48 48v36a48,48 0,0 1,-48 48h-36l-35,31 8,-31h-48a48,48 0,0 1,-48 -48v-36a48,48 0,0 1,48 -48z"/>
+    <path android:fillColor="#283A78" android:pathData="M334,132a12,12 0,1 0,24 0a12,12 0,1 0,-24 0M374,132a12,12 0,1 0,24 0a12,12 0,1 0,-24 0M414,132a12,12 0,1 0,24 0a12,12 0,1 0,-24 0"/>
+    <path android:fillColor="#183A70" android:strokeColor="#58D9FF" android:strokeWidth="12" android:pathData="M180,125a76,76 0,0 1,152 0v134a76,76 0,0 1,-152 0z"/>
+    <path android:fillColor="#0B183B" android:pathData="M194,125a62,62 0,0 1,124 0v32h-124z"/>
+    <path android:fillColor="#54DFFF" android:pathData="M212,120h12v31h-12zM235,103h12v48h-12zM258,88h12v63h-12zM281,108h12v43h-12z"/>
+    <path android:fillColor="#EAF8FF" android:pathData="M166,240h180v18a90,90 0,0 1,-180 0z"/>
+    <path android:fillColor="#142B58" android:strokeColor="#56D8FF" android:strokeWidth="10" android:pathData="M154,228v24a102,102 0,0 0,204 0v-24h-22v24a80,80 0,0 1,-160 0v-24z"/>
+    <path android:fillColor="#D7E9FF" android:pathData="M246,350h20v48h-20z"/>
+    <path android:fillColor="#173B72" android:strokeColor="#F7C86A" android:strokeWidth="8" android:pathData="M190,392h132a28,28 0,0 1,28 28v8h-188v-8a28,28 0,0 1,28 -28z"/>
+    <path android:fillColor="#39D8FF" android:pathData="M140,288h12v42h-12zM160,276h12v66h-12zM340,276h12v66h-12zM360,288h12v42h-12z"/>
+</vector>
