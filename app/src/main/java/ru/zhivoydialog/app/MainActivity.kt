@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -118,6 +119,37 @@ private fun DialogApp() {
         recognizer?.destroy()
         recognizer = null
         status = "Распознавание остановлено"
+    }
+
+    fun downloadRussianLanguage() {
+        val languageIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU")
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+                status = "Системный сервис распознавания речи не найден на устройстве."
+                return
+            }
+            val downloader = SpeechRecognizer.createSpeechRecognizer(context)
+            try {
+                downloader.triggerModelDownload(languageIntent)
+                status = "Отправлен запрос на загрузку русского языкового пакета. Если система покажет подтверждение, разрешите загрузку. После установки можно работать без интернета."
+            } catch (_: Exception) {
+                status = "Не удалось запросить загрузку. Откройте настройки распознавания речи Android."
+            } finally {
+                downloader.destroy()
+            }
+        } else {
+            try {
+                context.startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                status = "Откройте настройки распознавания речи и загрузите русский офлайн-пакет, если он доступен."
+            } catch (_: Exception) {
+                status = "Откройте настройки Android → Язык и ввод → Распознавание речи."
+            }
+        }
     }
 
     fun start() {
@@ -397,10 +429,30 @@ private fun DialogApp() {
                             }
                         }
 
-                        SettingsCard(title = "Распознавание речи", subtitle = "О текущих возможностях") {
+                        SettingsCard(title = "Распознавание речи", subtitle = "Русский язык и автономная работа") {
                             Text(
-                                "Приложение использует системный сервис распознавания Android. Выделение только одного выбранного голоса среди нескольких говорящих пока не поддерживается надёжно и требует отдельной технологии разделения голосов.",
+                                "Загрузите русский языковой пакет, чтобы распознавать речь без подключения к интернету. Загрузка выполняется системным сервисом Android; доступность и возможность загрузки зависят от устройства и установленного сервиса распознавания.",
                                 fontSize = 14.sp, lineHeight = 20.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Button(
+                                onClick = { downloadRussianLanguage() },
+                                modifier = Modifier.fillMaxWidth().height(52.dp),
+                                shape = RoundedCornerShape(16.dp)
+                            ) {
+                                Icon(Icons.Default.Download, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Скачать русский язык")
+                            }
+                            Text(
+                                "После загрузки проверьте, что локальное распознавание доступно, и нажмите «Начать» на вкладке «Диалог».",
+                                fontSize = 12.sp, lineHeight = 17.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            HorizontalDivider()
+                            Text(
+                                "Выделение только одного выбранного голоса среди нескольких говорящих пока не поддерживается надёжно и требует отдельной технологии разделения голосов.",
+                                fontSize = 13.sp, lineHeight = 19.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
