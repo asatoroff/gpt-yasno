@@ -478,64 +478,72 @@ private fun DialogApp() {
                     if (!fullScreen) {
                         val textToCopy = listOf(transcript, partialText).filter { it.isNotBlank() }.joinToString(" ")
                         Text(status, fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(9.dp)
+                        ) {
                             Button(
                                 onClick = { if (paused) { paused = false; start() } else if (listening) stop() else start() },
-                                modifier = Modifier.weight(1f).height(58.dp),
+                                modifier = Modifier.fillMaxWidth().height(58.dp),
                                 shape = RoundedCornerShape(18.dp)
                             ) {
                                 Icon(if (listening) Icons.Default.Stop else Icons.Default.Mic, contentDescription = null)
                                 Spacer(Modifier.width(9.dp))
-                                Text(if (paused) "Продолжить" else if (listening) "Остановить" else "Начать", fontSize = 16.sp)
+                                Text(if (paused) "Продолжить" else if (listening) "Остановить" else "Начать", fontSize = 17.sp)
                             }
-                            if (listening || paused) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                if (listening || paused) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (paused) {
+                                                paused = false
+                                                start()
+                                            } else {
+                                                listening = false
+                                                paused = true
+                                                restartPending = false
+                                                recognitionHandler.removeCallbacksAndMessages(null)
+                                                restoreSystemSounds()
+                                                partialText = ""
+                                                recognizer?.cancel()
+                                                recognizer?.destroy()
+                                                recognizer = null
+                                                status = "Пауза · микрофон отключён"
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f).height(52.dp),
+                                        shape = RoundedCornerShape(16.dp)
+                                    ) { Text(if (paused) "Продолжить" else "Пауза") }
+                                }
                                 OutlinedButton(
                                     onClick = {
-                                        if (paused) {
-                                            paused = false
-                                            start()
+                                        if (textToCopy.isNotBlank()) {
+                                            clipboardManager.setText(AnnotatedString(textToCopy))
+                                            status = "Текст скопирован в буфер обмена"
                                         } else {
-                                            listening = false
-                                            paused = true
-                                            restartPending = false
-                                            recognitionHandler.removeCallbacksAndMessages(null)
-                                            restoreSystemSounds()
-                                            partialText = ""
-                                            recognizer?.cancel()
-                                            recognizer?.destroy()
-                                            recognizer = null
-                                            status = "Пауза · микрофон отключён"
+                                            status = "Пока нечего копировать"
                                         }
                                     },
-                                    modifier = Modifier.height(58.dp),
-                                    shape = RoundedCornerShape(18.dp)
-                                ) { Text(if (paused) "Продолжить" else "Пауза") }
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    if (textToCopy.isNotBlank()) {
-                                        clipboardManager.setText(AnnotatedString(textToCopy))
-                                        status = "Текст скопирован в буфер обмена"
-                                    } else {
-                                        status = "Пока нечего копировать"
-                                    }
-                                },
-                                enabled = textToCopy.isNotBlank(),
-                                modifier = Modifier.height(58.dp),
-                                shape = RoundedCornerShape(18.dp)
-                            ) {
-                                Icon(Icons.Default.ContentCopy, contentDescription = "Копировать текст")
-                                Spacer(Modifier.width(5.dp))
-                                Text("Копировать")
-                            }
-                            OutlinedButton(
-                                onClick = { transcript = ""; partialText = ""; status = "Текст очищен" },
-                                modifier = Modifier.height(58.dp),
-                                shape = RoundedCornerShape(18.dp)
-                            ) {
-                                Icon(Icons.Default.DeleteOutline, contentDescription = null)
-                                Spacer(Modifier.width(5.dp))
-                                Text("Очистить")
+                                    enabled = textToCopy.isNotBlank(),
+                                    modifier = Modifier.weight(1f).height(52.dp),
+                                    shape = RoundedCornerShape(16.dp)
+                                ) {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = "Копировать текст")
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Копировать", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = { transcript = ""; partialText = ""; status = "Текст очищен" },
+                                    modifier = Modifier.weight(1f).height(52.dp),
+                                    shape = RoundedCornerShape(16.dp)
+                                ) {
+                                    Icon(Icons.Default.DeleteOutline, contentDescription = null)
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Очистить", maxLines = 1)
+                                }
                             }
                         }
                     }
