@@ -68,6 +68,7 @@ private fun DialogApp() {
     var fullScreen by remember { mutableStateOf(false) }
     var fontSize by remember { mutableFloatStateOf(prefs.getFloat("font_size", 32f).coerceIn(20f, 56f)) }
     var autoScroll by remember { mutableStateOf(prefs.getBoolean("auto_scroll", true)) }
+    var onlineMode by remember { mutableStateOf(prefs.getBoolean("online_mode", Build.VERSION.SDK_INT < Build.VERSION_CODES.S)) }
     var transcript by remember { mutableStateOf("") }
     var partialText by remember { mutableStateOf("") }
     val recognitionHandler = remember { Handler(Looper.getMainLooper()) }
@@ -91,11 +92,12 @@ private fun DialogApp() {
     }
     val scroll = rememberScrollState()
 
-    LaunchedEffect(dark, fontSize, autoScroll) {
+    LaunchedEffect(dark, fontSize, autoScroll, onlineMode) {
         prefs.edit()
             .putBoolean("dark_theme", dark)
             .putFloat("font_size", fontSize)
             .putBoolean("auto_scroll", autoScroll)
+            .putBoolean("online_mode", onlineMode)
             .apply()
     }
 
@@ -269,24 +271,29 @@ private fun DialogApp() {
             permission.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            status = "Для автономного распознавания требуется Android 12 или новее."
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            status = "На устройстве не найден системный сервис распознавания речи."
             return
         }
-        if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
-            status = "Локальный движок недоступен. Установите офлайн-пакет русского языка в настройках распознавания речи Android."
+        if (!onlineMode && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            status = "Офлайн-режим доступен начиная с Android 12. Выберите онлайн-режим."
+            return
+        }
+        if (!onlineMode && !SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+            status = "Локальный движок недоступен. Установите офлайн-пакет русского языка или выберите онлайн-режим."
             return
         }
 
         recognizer?.cancel()
         recognizer?.destroy()
-        val speech = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        val speech = if (onlineMode) SpeechRecognizer.createSpeechRecognizer(context)
+            else SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
         recognizer = speech
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU")
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, !onlineMode)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             if (Build.VERSION.SDK_INT >= 33) {
@@ -355,11 +362,11 @@ private fun DialogApp() {
         listening = true
         paused = false
         partialText = ""
-        status = "Запускаю локальное распознавание…"
+        status = if (onlineMode) "Запускаю онлайн-распознавание…" else "Запускаю локальное распознавание…"
         try {
             startListeningQuietly(speech, intent)
         } catch (_: Exception) {
-            status = "Не удалось запустить локальное распознавание"
+            status = "Не удалось запустить распознавание речи"
             listening = false
         }
     }
@@ -575,9 +582,46 @@ private fun DialogApp() {
                             }
                         }
 
-                        SettingsCard(title = "Распознавание речи", subtitle = "Русский язык и автономная работа") {
+                        SettingsCard(title = "Распознавание речи", subtitle = "Выберите способ распознавания") {
+                            Text("Режим работы", fontWeight = FontWeight.Medium)
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                SegmentedButton(
+                                    selected = onlineMode,
+                                    onClick = {
+                                        if (!onlineMode) {
+                                            if (listening || paused) stop()
+                                            onlineMode = true
+                                            status = "Выбран онлайн-режим. Для распознавания потребуется интернет."
+                                        }
+                                    },
+                                    shape = SegmentedButtonDefaults.itemShape(0, 2)
+                                ) { Text("Онлайн") }
+                                SegmentedButton(
+                                    selected = !onlineMode,
+                                    onClick = {
+                                        if (onlineMode) {
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                                if (listening || paused) stop()
+                                                onlineMode = false
+                                                status = "Выбран офлайн-режим."
+                                            } else {
+                                                status = "Офлайн-режим требует Android 12 или новее. На Android 10 используйте онлайн."
+                                            }
+                                        }
+                                    },
+                                    shape = SegmentedButtonDefaults.itemShape(1, 2)
+                                ) { Text("Офлайн") }
+                            }
                             Text(
-                                "Загрузите русский языковой пакет, чтобы распознавать речь без подключения к интернету. Загрузка выполняется системным сервисом Android; доступность и возможность загрузки зависят от устройства и установленного сервиса распознавания.",
+                                if (onlineMode)
+                                    "Онлайн-режим использует системный сервис распознавания речи и интернет. Поддерживается на Android 10 и новее; качество и доступность зависят от сервиса и сети."
+                                else
+                                    "Офлайн-режим использует локальный движок Android 12+ и установленный языковой пакет. Интернет для распознавания не требуется.",
+                                fontSize = 13.sp, lineHeight = 19.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                "Русский языковой пакет нужен только для автономного распознавания. Загрузка выполняется системным сервисом Android; доступность зависит от устройства и установленного сервиса.",
                                 fontSize = 14.sp, lineHeight = 20.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -585,7 +629,7 @@ private fun DialogApp() {
                                 onClick = { downloadRussianLanguage() },
                                 modifier = Modifier.fillMaxWidth().height(52.dp),
                                 shape = RoundedCornerShape(16.dp),
-                                enabled = !downloadInProgress
+                                enabled = !downloadInProgress && !onlineMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                             ) {
                                 Text(if (downloadInProgress) "Загрузка…" else "Скачать русский язык")
                             }
@@ -604,11 +648,19 @@ private fun DialogApp() {
                                 Text(downloadMessage, fontSize = 12.sp, lineHeight = 17.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Text(
-                                "После загрузки проверьте, что локальное распознавание доступно, и нажмите «Начать» на вкладке «Диалог».",
-                                fontSize = 12.sp, lineHeight = 17.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            if (!onlineMode && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                                Text(
+                                    "На этой версии Android загрузка пакета управляется в системных настройках распознавания речи.",
+                                    fontSize = 12.sp, lineHeight = 17.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else if (!onlineMode) {
+                                Text(
+                                    "После загрузки нажмите «Начать» на вкладке «Диалог».",
+                                    fontSize = 12.sp, lineHeight = 17.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                             HorizontalDivider()
                             Text(
                                 "Выделение только одного выбранного голоса среди нескольких говорящих пока не поддерживается надёжно и требует отдельной технологии разделения голосов.",
