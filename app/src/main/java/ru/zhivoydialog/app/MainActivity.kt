@@ -283,10 +283,6 @@ private fun DialogApp() {
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             if (Build.VERSION.SDK_INT >= 33) {
-                putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION,
-                    RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
                 putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
                 putExtra(RecognizerIntent.EXTRA_ENABLE_BIASING_DEVICE_CONTEXT, true)
                 putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, arrayListOf(
@@ -337,20 +333,6 @@ private fun DialogApp() {
                 partialText = ""
                 if (listening) {
                     status = "Фраза добавлена · продолжаю слушать"
-                    scheduleNext(350L)
-                }
-            }
-            override fun onSegmentResults(segmentResults: Bundle?) {
-                val line = segmentResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
-                if (line.isNotBlank()) {
-                    transcript = listOf(transcript, line).filter { it.isNotBlank() }.joinToString("\n")
-                    partialText = ""
-                    status = "Фраза добавлена · продолжаю слушать"
-                }
-            }
-            override fun onEndOfSegmentedSession() {
-                if (listening) {
-                    status = "Продолжаю слушать…"
                     scheduleNext(350L)
                 }
             }
