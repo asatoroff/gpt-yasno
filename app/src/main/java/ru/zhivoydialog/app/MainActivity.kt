@@ -343,7 +343,8 @@ private fun DialogApp() {
 
     fun startVosk() {
         if (!voskModelReady) {
-            status = "Подготавливаю встроенную русскую модель. Подождите немного и нажмите «Начать» ещё раз."\n            installBundledVoskModel()
+            status = "Подготавливаю встроенную русскую модель. Подождите немного и нажмите «Начать» ещё раз."
+            installBundledVoskModel()
             return
         }
         listening = true
