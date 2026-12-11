@@ -4,6 +4,9 @@ import android.Manifest
 import android.content.Intent
 import android.content.Context
 import android.media.AudioManager
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.content.pm.PackageManager
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
@@ -51,13 +54,11 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import org.vosk.Model
-import org.vosk.Recognizer
-import org.vosk.android.SpeechService
-import org.vosk.android.RecognitionListener as VoskRecognitionListener
-import org.json.JSONObject
-import java.io.File
-import java.io.FileOutputStream
+import com.k2fsa.sherpa.onnx.OfflineModelConfig
+import com.k2fsa.sherpa.onnx.OfflineRecognizer
+import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
+import com.k2fsa.sherpa.onnx.OfflineTransducerModelConfig
+import kotlin.math.sqrt
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -90,13 +91,9 @@ private fun DialogApp() {
     var downloadProgress by remember { mutableStateOf<Int?>(null) }
     var downloadInProgress by remember { mutableStateOf(false) }
     var downloadMessage by remember { mutableStateOf("") }
-    val voskModelDir = remember { File(context.filesDir, "vosk-model-ru") }
-    var voskModelReady by remember { mutableStateOf(File(voskModelDir, "am/final.mdl").exists()) }
-    var voskDownloading by remember { mutableStateOf(false) }
-    var voskDownloadPercent by remember { mutableIntStateOf(0) }
-    var voskModel by remember { mutableStateOf<Model?>(null) }
-    var voskRecognizer by remember { mutableStateOf<Recognizer?>(null) }
-    var voskService by remember { mutableStateOf<SpeechService?>(null) }
+    var gigaAmModelReady by remember { mutableStateOf(context.assets.list("gigaam-v2")?.contains("tokens.txt") == true) }
+    var sherpaRecognizer by remember { mutableStateOf<OfflineRecognizer?>(null) }
+    var audioRecord by remember { mutableStateOf<AudioRecord?>(null) }
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     val savedMutedVolumes = remember { mutableMapOf<Int, Int>() }
     val restoreMutedVolumes = remember {
@@ -142,8 +139,8 @@ private fun DialogApp() {
             restoreMutedVolumes.run()
             recognizer?.destroy()
             downloader?.destroy()
-            try { voskService?.cancel(); voskService?.shutdown() } catch (_: Exception) {}
-            try { voskRecognizer?.close(); voskModel?.close() } catch (_: Exception) {}
+            try { audioRecord?.stop() } catch (_: Exception) {}
+            try { sherpaRecognizer?.release() } catch (_: Exception) {}
             activity?.window?.let {
                 WindowCompat.setDecorFitsSystemWindows(it, true)
                 WindowInsetsControllerCompat(it, it.decorView).show(WindowInsetsCompat.Type.systemBars())
@@ -193,10 +190,10 @@ private fun DialogApp() {
         recognizer?.cancel()
         recognizer?.destroy()
         recognizer = null
-        try { voskService?.cancel(); voskService?.shutdown() } catch (_: Exception) {}
-        voskService = null
-        try { voskRecognizer?.close() } catch (_: Exception) {}
-        voskRecognizer = null
+        try { audioRecord?.stop() } catch (_: Exception) {}
+        audioRecord = null
+        try { sherpaRecognizer?.release() } catch (_: Exception) {}
+        sherpaRecognizer = null
         status = "Распознавание остановлено"
     }
 
@@ -290,105 +287,135 @@ private fun DialogApp() {
         }
     }
 
-    fun installBundledVoskModel() {
-        if (voskDownloading || voskModelReady) return
-        voskDownloading = true
-        status = "Подготавливаю встроенную русскую модель…"
-        Thread {
-            val tempDir = File(context.filesDir, "vosk-model-temp")
-            try {
-                tempDir.deleteRecursively()
-                if (!tempDir.mkdirs() && !tempDir.isDirectory) error("Не удалось создать папку модели")
-                fun copyAssetTree(assetPath: String, destination: File) {
-                    val children = context.assets.list(assetPath) ?: emptyArray()
-                    if (children.isEmpty()) {
-                        destination.parentFile?.mkdirs()
-                        context.assets.open(assetPath).use { input ->
-                            FileOutputStream(destination).use { output -> input.copyTo(output) }
-                        }
-                    } else {
-                        if (!destination.exists() && !destination.mkdirs()) error("Не удалось создать папку модели")
-                        children.forEach { child -> copyAssetTree("$assetPath/$child", File(destination, child)) }
-                    }
-                }
-                copyAssetTree("vosk-model-ru", tempDir)
-                if (!File(tempDir, "am/final.mdl").isFile) error("Встроенная модель неполная: не найден am/final.mdl")
-                voskModelDir.deleteRecursively()
-                if (!tempDir.renameTo(voskModelDir)) {
-                    tempDir.copyRecursively(voskModelDir, overwrite = true)
-                    tempDir.deleteRecursively()
-                }
-                if (!File(voskModelDir, "am/final.mdl").isFile) error("Не удалось подготовить файлы модели")
-                recognitionHandler.post {
-                    voskModelReady = true
-                    voskDownloading = false
-                    voskDownloadPercent = 100
-                    status = "Русская модель готова. Распознавание доступно без интернета."
-                }
-            } catch (e: Exception) {
-                tempDir.deleteRecursively()
-                val reason = e.message ?: e.javaClass.simpleName
-                recognitionHandler.post {
-                    voskDownloading = false
-                    voskDownloadPercent = 0
-                    status = "Не удалось подготовить встроенную модель: $reason"
-                }
-            }
-        }.start()
-    }
-
-    LaunchedEffect(Unit) {
-        if (!voskModelReady) installBundledVoskModel()
-    }
-
-    fun startVosk() {
-        if (!voskModelReady) {
-            status = "Подготавливаю встроенную русскую модель. Подождите немного и нажмите «Начать» ещё раз."
-            installBundledVoskModel()
+    fun startGigaAm() {
+        if (!gigaAmModelReady) {
+            status = "В APK не найдена модель GigaAM v2. Переустановите приложение."
             return
         }
         listening = true
         paused = false
         partialText = ""
-        status = "Запускаю встроенное распознавание…"
+        status = "Загружаю GigaAM v2…"
         Thread {
+            var recorder: AudioRecord? = null
+            var engine: OfflineRecognizer? = null
             try {
-                val model = voskModel ?: Model(voskModelDir.absolutePath).also { voskModel = it }
-                val rec = Recognizer(model, 16000.0f)
-                val service = SpeechService(rec, 16000.0f)
-                voskRecognizer = rec
-                voskService = service
+                val modelDir = "gigaam-v2"
+                val modelConfig = OfflineModelConfig(
+                    transducer = OfflineTransducerModelConfig(
+                        encoder = "$modelDir/encoder.int8.onnx",
+                        decoder = "$modelDir/decoder.onnx",
+                        joiner = "$modelDir/joiner.onnx"
+                    ),
+                    tokens = "$modelDir/tokens.txt",
+                    modelType = "nemo_transducer",
+                    numThreads = 2,
+                    provider = "cpu"
+                )
+                engine = OfflineRecognizer(
+                    assetManager = context.assets,
+                    config = OfflineRecognizerConfig(modelConfig = modelConfig)
+                )
+                val sampleRate = 16000
+                val channelConfig = AudioFormat.CHANNEL_IN_MONO
+                val audioFormat = AudioFormat.ENCODING_PCM_16BIT
+                val minBuffer = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat)
+                if (minBuffer <= 0) error("Недоступен аудиовход 16 кГц")
+                recorder = AudioRecord(
+                    MediaRecorder.AudioSource.MIC,
+                    sampleRate,
+                    channelConfig,
+                    audioFormat,
+                    maxOf(minBuffer, 3200) * 2
+                )
+                if (recorder.state != AudioRecord.STATE_INITIALIZED) error("Не удалось открыть микрофон")
+                val activeRecorder = recorder
                 recognitionHandler.post {
-                    if (listening) {
-                        status = "Встроенный микрофон активен · слушаю…"
-                        service.startListening(object : VoskRecognitionListener {
-                            override fun onPartialResult(hypothesis: String) {
-                                try { partialText = JSONObject(hypothesis).optString("partial") } catch (_: Exception) {}
-                            }
-                            override fun onResult(hypothesis: String) {
-                                try {
-                                    val value = JSONObject(hypothesis).optString("text").trim()
-                                    if (value.isNotBlank()) transcript = listOf(transcript, value).filter { it.isNotBlank() }.joinToString("\\n")
+                    audioRecord = activeRecorder
+                    sherpaRecognizer = engine
+                    status = "GigaAM v2 готова · слушаю офлайн"
+                }
+                recorder.startRecording()
+
+                val frame = ShortArray(1600) // 100 ms
+                val utterance = ArrayList<Float>(sampleRate * 8)
+                var speechDetected = false
+                var silenceSamples = 0
+                fun decodeUtterance() {
+                    if (utterance.size < sampleRate / 3) {
+                        utterance.clear()
+                        speechDetected = false
+                        silenceSamples = 0
+                        return
+                    }
+                    val stream = engine!!.createStream()
+                    try {
+                        stream.acceptWaveform(utterance.toFloatArray(), sampleRate)
+                        engine.decode(stream)
+                        val recognized = engine.getResult(stream).text.trim()
+                        if (recognized.isNotBlank()) {
+                            recognitionHandler.post {
+                                if (listening) {
+                                    transcript = listOf(transcript, recognized)
+                                        .filter { it.isNotBlank() }
+                                        .joinToString("\\n")
                                     partialText = ""
-                                    status = "Фраза добавлена · продолжаю слушать"
-                                } catch (_: Exception) {}
+                                    status = "Фраза распознана · продолжаю слушать"
+                                }
                             }
-                            override fun onFinalResult(hypothesis: String) { onResult(hypothesis) }
-                            override fun onError(exception: Exception) {
-                                listening = false
-                                status = "Ошибка встроенного распознавания: ${exception.localizedMessage}"
+                        }
+                    } finally {
+                        stream.release()
+                    }
+                    utterance.clear()
+                    speechDetected = false
+                    silenceSamples = 0
+                }
+
+                while (listening) {
+                    val count = recorder.read(frame, 0, frame.size)
+                    if (count <= 0) continue
+                    val samples = FloatArray(count)
+                    var energy = 0.0
+                    for (i in 0 until count) {
+                        val value = frame[i] / 32768.0f
+                        samples[i] = value
+                        energy += value * value
+                    }
+                    val rms = sqrt(energy / count)
+                    if (rms > 0.009) {
+                        speechDetected = true
+                        silenceSamples = 0
+                        utterance.addAll(samples.toList())
+                        recognitionHandler.post {
+                            if (listening) {
+                                partialText = "Слушаю фразу…"
+                                status = "GigaAM v2 · идёт запись речи"
                             }
-                            override fun onTimeout() {}
-                        })
-                    } else {
-                        service.shutdown()
-                        rec.close()
+                        }
+                    } else if (speechDetected) {
+                        utterance.addAll(samples.toList())
+                        silenceSamples += count
+                    }
+                    if (speechDetected && (silenceSamples >= sampleRate * 0.7 || utterance.size >= sampleRate * 12)) {
+                        decodeUtterance()
                     }
                 }
+                if (utterance.isNotEmpty()) decodeUtterance()
             } catch (e: Exception) {
                 recognitionHandler.post {
                     listening = false
-                    status = "Не удалось запустить встроенный движок: ${e.localizedMessage}"
+                    partialText = ""
+                    status = "Ошибка GigaAM v2: ${e.localizedMessage ?: e.javaClass.simpleName}"
+                }
+            } finally {
+                try { recorder?.stop() } catch (_: Exception) {}
+                try { recorder?.release() } catch (_: Exception) {}
+                try { engine?.release() } catch (_: Exception) {}
+                recognitionHandler.post {
+                    if (audioRecord === recorder) audioRecord = null
+                    if (sherpaRecognizer === engine) sherpaRecognizer = null
+                    if (!paused && !listening) status = "Распознавание остановлено"
                 }
             }
         }.start()
@@ -399,8 +426,10 @@ private fun DialogApp() {
             permission.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
-        startVosk()
-        return
+        if (!onlineMode) {
+            startGigaAm()
+            return
+        }
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             status = "На устройстве не найден системный сервис распознавания речи."
             return
@@ -637,10 +666,10 @@ private fun DialogApp() {
                                                 recognizer?.cancel()
                                                 recognizer?.destroy()
                                                 recognizer = null
-                                                try { voskService?.cancel(); voskService?.shutdown() } catch (_: Exception) {}
-                                                voskService = null
-                                                try { voskRecognizer?.close() } catch (_: Exception) {}
-                                                voskRecognizer = null
+                                                try { audioRecord?.stop() } catch (_: Exception) {}
+                                                try { sherpaRecognizer?.release() } catch (_: Exception) {}
+                                                sherpaRecognizer = null
+                                                audioRecord = null
                                                 status = "Пауза · микрофон отключён"
                                             }
                                         },
@@ -742,22 +771,21 @@ private fun DialogApp() {
                             }
                         }
 
-                        SettingsCard(title = "Распознавание речи", subtitle = "Встроенное распознавание без системного сервиса") {
-                            Text("Русская модель уже включена в APK", fontWeight = FontWeight.SemiBold)
+                        SettingsCard(title = "Распознавание речи", subtitle = "GigaAM v2 · встроенная офлайн-модель") {
+                            Text("Русская модель GigaAM v2 уже включена в APK", fontWeight = FontWeight.SemiBold)
                             Text(
-                                when {
-                                    voskModelReady -> "Модель подготовлена. Распознавание работает полностью офлайн — интернет и Google Speech Services не нужны."
-                                    voskDownloading -> "Копирую встроенную модель во внутреннюю память телефона. Это выполняется один раз после установки."
-                                    else -> "Компактная русская модель Vosk входит в установочный файл приложения. Дополнительная загрузка из интернета не требуется."
-                                },
+                                if (gigaAmModelReady) "Модель доступна. Офлайн-распознавание работает без интернета и Google Speech Services."
+                                else "Файлы GigaAM v2 не найдены в установочном пакете. Переустановите APK.",
                                 fontSize = 13.sp, lineHeight = 19.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            if (voskDownloading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            else if (!voskModelReady) OutlinedButton(
-                                onClick = { installBundledVoskModel() },
-                                modifier = Modifier.fillMaxWidth().height(48.dp),
-                                shape = RoundedCornerShape(16.dp)
-                            ) { Text("Подготовить встроенную модель") }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Использовать онлайн-распознавание", fontWeight = FontWeight.Medium)
+                                    Text("Системный сервис Android; нужен интернет",
+                                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Switch(checked = onlineMode, onCheckedChange = { onlineMode = it })
+                            }
                             HorizontalDivider()
                             Text(
                                 "Выделение только одного выбранного голоса среди нескольких говорящих пока не поддерживается надёжно и требует отдельной технологии разделения голосов.",
