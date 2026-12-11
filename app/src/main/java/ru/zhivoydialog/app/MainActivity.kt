@@ -29,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Brightness4
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Mic
@@ -40,6 +41,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -59,6 +62,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun DialogApp() {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     val activity = context as? ComponentActivity
     val prefs = remember { context.getSharedPreferences("dialog_settings", 0) }
     var dark by remember { mutableStateOf(prefs.getBoolean("dark_theme", false)) }
@@ -472,6 +476,7 @@ private fun DialogApp() {
                     }
 
                     if (!fullScreen) {
+                        val textToCopy = listOf(transcript, partialText).filter { it.isNotBlank() }.joinToString(" ")
                         Text(status, fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                             Button(
@@ -505,6 +510,23 @@ private fun DialogApp() {
                                     modifier = Modifier.height(58.dp),
                                     shape = RoundedCornerShape(18.dp)
                                 ) { Text(if (paused) "Продолжить" else "Пауза") }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    if (textToCopy.isNotBlank()) {
+                                        clipboardManager.setText(AnnotatedString(textToCopy))
+                                        status = "Текст скопирован в буфер обмена"
+                                    } else {
+                                        status = "Пока нечего копировать"
+                                    }
+                                },
+                                enabled = textToCopy.isNotBlank(),
+                                modifier = Modifier.height(58.dp),
+                                shape = RoundedCornerShape(18.dp)
+                            ) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = "Копировать текст")
+                                Spacer(Modifier.width(5.dp))
+                                Text("Копировать")
                             }
                             OutlinedButton(
                                 onClick = { transcript = ""; partialText = ""; status = "Текст очищен" },
