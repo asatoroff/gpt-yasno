@@ -140,7 +140,6 @@ private fun DialogApp() {
             recognizer?.destroy()
             downloader?.destroy()
             try { audioRecord?.stop() } catch (_: Exception) {}
-            try { sherpaRecognizer?.release() } catch (_: Exception) {}
             activity?.window?.let {
                 WindowCompat.setDecorFitsSystemWindows(it, true)
                 WindowInsetsControllerCompat(it, it.decorView).show(WindowInsetsCompat.Type.systemBars())
@@ -312,30 +311,31 @@ private fun DialogApp() {
                     numThreads = 2,
                     provider = "cpu"
                 )
-                engine = OfflineRecognizer(
+                val activeEngine = OfflineRecognizer(
                     assetManager = context.assets,
                     config = OfflineRecognizerConfig(modelConfig = modelConfig)
                 )
+                engine = activeEngine
                 val sampleRate = 16000
                 val channelConfig = AudioFormat.CHANNEL_IN_MONO
                 val audioFormat = AudioFormat.ENCODING_PCM_16BIT
                 val minBuffer = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat)
                 if (minBuffer <= 0) error("Недоступен аудиовход 16 кГц")
-                recorder = AudioRecord(
+                val activeRecorder = AudioRecord(
                     MediaRecorder.AudioSource.MIC,
                     sampleRate,
                     channelConfig,
                     audioFormat,
                     maxOf(minBuffer, 3200) * 2
                 )
-                if (recorder.state != AudioRecord.STATE_INITIALIZED) error("Не удалось открыть микрофон")
-                val activeRecorder = recorder
+                recorder = activeRecorder
+                if (activeRecorder.state != AudioRecord.STATE_INITIALIZED) error("Не удалось открыть микрофон")
                 recognitionHandler.post {
                     audioRecord = activeRecorder
-                    sherpaRecognizer = engine
+                    sherpaRecognizer = activeEngine
                     status = "GigaAM v2 готова · слушаю офлайн"
                 }
-                recorder.startRecording()
+                activeRecorder.startRecording()
 
                 val frame = ShortArray(1600) // 100 ms
                 val utterance = ArrayList<Float>(sampleRate * 8)
@@ -348,11 +348,11 @@ private fun DialogApp() {
                         silenceSamples = 0
                         return
                     }
-                    val stream = engine!!.createStream()
+                    val stream = activeEngine.createStream()
                     try {
                         stream.acceptWaveform(utterance.toFloatArray(), sampleRate)
-                        engine.decode(stream)
-                        val recognized = engine.getResult(stream).text.trim()
+                        activeEngine.decode(stream)
+                        val recognized = activeEngine.getResult(stream).text.trim()
                         if (recognized.isNotBlank()) {
                             recognitionHandler.post {
                                 if (listening) {
@@ -373,7 +373,7 @@ private fun DialogApp() {
                 }
 
                 while (listening) {
-                    val count = recorder.read(frame, 0, frame.size)
+                    val count = activeRecorder.read(frame, 0, frame.size)
                     if (count <= 0) continue
                     val samples = FloatArray(count)
                     var energy = 0.0
