@@ -33,59 +33,48 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
-    implementation("com.alphacephei:vosk-android:0.3.75")
+    implementation("com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v2.0.4")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
 
 
-// Fetch and package the official lightweight Russian Vosk model into the APK.
-// The archive is downloaded by the build machine, never by the installed app.
-val prepareVoskRussianModel by tasks.registering {
-    val assetsDir = layout.projectDirectory.dir("src/main/assets/vosk-model-ru")
+// Download and package the independent Russian GigaAM v2 model for sherpa-onnx.
+// Model files are added to the APK by the CI build; the installed app never downloads them.
+val prepareGigaAmRussianModel by tasks.registering {
+    val assetsDir = layout.projectDirectory.dir("src/main/assets/gigaam-v2")
     outputs.dir(assetsDir)
     doLast {
         val modelRoot = assetsDir.asFile
-        val modelFile = modelRoot.resolve("am/final.mdl")
-        if (!modelFile.isFile) {
-            val archive = layout.buildDirectory.file("downloads/vosk-model-small-ru-0.22.zip").get().asFile
+        val required = listOf("encoder.int8.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt")
+        if (!required.all { modelRoot.resolve(it).isFile }) {
+            val archive = layout.buildDirectory.file("downloads/sherpa-onnx-giga-am-v2-russian.tar.bz2").get().asFile
             archive.parentFile.mkdirs()
-            val connection = (URL("https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip")
-                .openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 60000
-                    readTimeout = 180000
-                    setRequestProperty("User-Agent", "ZhivoyDialog-Gradle")
-                }
-            connection.getInputStream().use { input -> archive.outputStream().buffered().use { input.copyTo(it) } }
-            val temp = layout.buildDirectory.dir("tmp/vosk-model-ru").get().asFile
+            if (!archive.isFile) {
+                val connection = (URL("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-transducer-giga-am-v2-russian-2025-04-19.tar.bz2")
+                    .openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 60000
+                        readTimeout = 300000
+                        setRequestProperty("User-Agent", "ZhivoyDialog-Gradle")
+                    }
+                connection.getInputStream().use { input -> archive.outputStream().buffered().use { input.copyTo(it) } }
+                connection.disconnect()
+            }
+            val temp = layout.buildDirectory.dir("tmp/gigaam-v2").get().asFile
             temp.deleteRecursively()
             temp.mkdirs()
-            ZipInputStream(archive.inputStream().buffered()).use { zip ->
-                while (true) {
-                    val entry = zip.nextEntry ?: break
-                    val name = entry.name.substringAfter('/', "")
-                    if (name.isNotBlank()) {
-                        val target = temp.resolve(name)
-                        if (!target.canonicalPath.startsWith(temp.canonicalPath + File.separator)) {
-                            throw GradleException("Unsafe path in Vosk model archive")
-                        }
-                        if (entry.isDirectory) target.mkdirs()
-                        else {
-                            target.parentFile.mkdirs()
-                            target.outputStream().buffered().use { zip.copyTo(it) }
-                        }
-                    }
-                    zip.closeEntry()
-                }
-            }
-            if (!temp.resolve("am/final.mdl").isFile) throw GradleException("Invalid Russian Vosk model archive")
+            val process = ProcessBuilder("tar", "-xjf", archive.absolutePath, "-C", temp.absolutePath)
+                .redirectErrorStream(true).start()
+            val output = process.inputStream.bufferedReader().readText()
+            val exitCode = process.waitFor()
+            if (exitCode != 0) throw GradleException("Cannot extract GigaAM model archive: $output")
+            val extracted = temp.resolve("sherpa-onnx-nemo-transducer-giga-am-v2-russian-2025-04-19")
+            if (!required.all { extracted.resolve(it).isFile }) throw GradleException("GigaAM model archive is incomplete")
             modelRoot.deleteRecursively()
-            if (!temp.renameTo(modelRoot)) {
-                temp.copyRecursively(modelRoot, overwrite = true)
-                temp.deleteRecursively()
-            }
+            modelRoot.mkdirs()
+            required.forEach { extracted.resolve(it).copyTo(modelRoot.resolve(it), overwrite = true) }
         }
-        if (!modelFile.isFile) throw GradleException("Russian Vosk model was not packaged")
-        println("Bundled Russian Vosk model: ${modelRoot.walkTopDown().filter { it.isFile }.count()} files")
+        if (!required.all { modelRoot.resolve(it).isFile }) throw GradleException("GigaAM model was not packaged")
+        println("Bundled GigaAM v2 Russian model: " + modelRoot.walkTopDown().filter { it.isFile }.sumOf { it.length() } + " bytes")
     }
 }
-tasks.named("preBuild").configure { dependsOn(prepareVoskRussianModel) }
+tasks.named("preBuild").configure { dependsOn(prepareGigaAmRussianModel) }
