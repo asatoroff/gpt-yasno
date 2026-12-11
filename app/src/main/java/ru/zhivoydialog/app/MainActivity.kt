@@ -440,8 +440,6 @@ private fun DialogApp() {
                                 modifier = Modifier.fillMaxWidth().height(52.dp),
                                 shape = RoundedCornerShape(16.dp)
                             ) {
-                                Icon(Icons.Default.Download, contentDescription = null)
-                                Spacer(Modifier.width(8.dp))
                                 Text("Скачать русский язык")
                             }
                             Text(
