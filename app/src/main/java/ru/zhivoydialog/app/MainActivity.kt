@@ -58,8 +58,6 @@ import org.vosk.android.RecognitionListener as VoskRecognitionListener
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
-import java.net.URL
-import java.util.zip.ZipInputStream
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -292,121 +290,56 @@ private fun DialogApp() {
         }
     }
 
-    fun downloadVoskModel() {
+    fun installBundledVoskModel() {
         if (voskDownloading || voskModelReady) return
         voskDownloading = true
-        voskDownloadPercent = 0
-        status = "Подключаюсь к серверу русской модели…"
+        status = "Подготавливаю встроенную русскую модель…"
         Thread {
-            val archive = File(context.cacheDir, "vosk-ru-model.zip")
-            var connection: java.net.HttpURLConnection? = null
+            val tempDir = File(context.filesDir, "vosk-model-temp")
             try {
-                // Android 11: allow a slow mobile connection to finish the 45 MB download.
-                connection = (URL("https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip")
-                    .openConnection() as java.net.HttpURLConnection).apply {
-                    connectTimeout = 45000
-                    readTimeout = 120000
-                    instanceFollowRedirects = true
-                    useCaches = false
-                    requestMethod = "GET"
-                    setRequestProperty("User-Agent", "ZhivoyDialog-Android")
-                    setRequestProperty("Accept", "application/zip, */*")
-                }
-                connection.connect()
-                val response = connection.responseCode
-                if (response !in 200..299) error("Сервер вернул HTTP $response")
-                val length = connection.contentLengthLong
-                if (length == 0L) error("Сервер вернул пустой файл")
-                connection.inputStream.use { input ->
-                    FileOutputStream(archive).use { output ->
-                        val buffer = ByteArray(65536)
-                        var total = 0L
-                        var lastPercent = -1
-                        while (true) {
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            output.write(buffer, 0, count)
-                            total += count
-                            if (length > 0) {
-                                val percent = ((total * 100) / length).toInt().coerceIn(0, 99)
-                                if (percent != lastPercent) {
-                                    lastPercent = percent
-                                    recognitionHandler.post {
-                                        voskDownloadPercent = percent
-                                        status = "Загружаю русскую модель: $percent%"
-                                    }
-                                }
-                            }
-                        }
-                        output.fd.sync()
-                        if (length > 0 && total != length) error("Загрузка прервалась: получено $total из $length байт")
-                        if (total < 1024L * 1024L) error("Получен слишком маленький файл ($total байт)")
-                    }
-                }
-                // Check ZIP signature before extraction; this also catches HTML error pages.
-                archive.inputStream().use { input ->
-                    val signature = ByteArray(4)
-                    if (input.read(signature) != 4 || signature[0] != 0x50.toByte() ||
-                        signature[1] != 0x4b.toByte()) error("Сервер прислал не ZIP-архив")
-                }
-
-                val tempDir = File(context.filesDir, "vosk-model-temp")
                 tempDir.deleteRecursively()
                 if (!tempDir.mkdirs() && !tempDir.isDirectory) error("Не удалось создать папку модели")
-                ZipInputStream(archive.inputStream().buffered()).use { zip ->
-                    while (true) {
-                        val entry = zip.nextEntry ?: break
-                        val entryName = entry.name
-                        val name = entryName.substringAfter('/', "")
-                        if (name.isNotBlank()) {
-                            val out = File(tempDir, name)
-                            if (!out.canonicalPath.startsWith(tempDir.canonicalPath + File.separator)) {
-                                error("Некорректный путь в архиве модели")
-                            }
-                            if (entry.isDirectory) {
-                                if (!out.exists() && !out.mkdirs()) error("Не удалось распаковать модель")
-                            } else {
-                                out.parentFile?.mkdirs()
-                                FileOutputStream(out).use { zip.copyTo(it) }
-                            }
+                fun copyAssetTree(assetPath: String, destination: File) {
+                    val children = context.assets.list(assetPath) ?: emptyArray()
+                    if (children.isEmpty()) {
+                        destination.parentFile?.mkdirs()
+                        context.assets.open(assetPath).use { input ->
+                            FileOutputStream(destination).use { output -> input.copyTo(output) }
                         }
-                        zip.closeEntry()
+                    } else {
+                        if (!destination.exists() && !destination.mkdirs()) error("Не удалось создать папку модели")
+                        children.forEach { child -> copyAssetTree("$assetPath/$child", File(destination, child)) }
                     }
                 }
-                if (!File(tempDir, "am/final.mdl").isFile) error("В архиве не найдена русская акустическая модель")
-                val installed = File(context.filesDir, "vosk-model-ru")
-                installed.deleteRecursively()
-                if (!tempDir.renameTo(installed)) {
-                    // Some Android file systems do not support directory rename across mounts.
-                    tempDir.copyRecursively(installed, overwrite = true)
+                copyAssetTree("vosk-model-ru", tempDir)
+                if (!File(tempDir, "am/final.mdl").isFile) error("Встроенная модель неполная: не найден am/final.mdl")
+                voskModelDir.deleteRecursively()
+                if (!tempDir.renameTo(voskModelDir)) {
+                    tempDir.copyRecursively(voskModelDir, overwrite = true)
                     tempDir.deleteRecursively()
                 }
-                if (!File(installed, "am/final.mdl").isFile) error("Не удалось установить файлы модели")
-                archive.delete()
+                if (!File(voskModelDir, "am/final.mdl").isFile) error("Не удалось подготовить файлы модели")
                 recognitionHandler.post {
                     voskModelReady = true
                     voskDownloading = false
                     voskDownloadPercent = 100
-                    status = "Русская модель установлена. Теперь распознавание работает офлайн."
+                    status = "Русская модель готова. Распознавание доступно без интернета."
                 }
             } catch (e: Exception) {
-                archive.delete()
-                File(context.filesDir, "vosk-model-temp").deleteRecursively()
+                tempDir.deleteRecursively()
                 val reason = e.message ?: e.javaClass.simpleName
                 recognitionHandler.post {
                     voskDownloading = false
                     voskDownloadPercent = 0
-                    status = "Ошибка загрузки модели: $reason"
+                    status = "Не удалось подготовить встроенную модель: $reason"
                 }
-            } finally {
-                connection?.disconnect()
             }
         }.start()
     }
 
-    fun startVosk() {
+    LaunchedEffect(Unit) {\n        if (!voskModelReady) installBundledVoskModel()\n    }\n\n    fun startVosk() {
         if (!voskModelReady) {
-            status = "Сначала загрузите встроенную русскую модель во вкладке «Настройки»."
+            status = "Подготавливаю встроенную русскую модель. Подождите немного и нажмите «Начать» ещё раз."\n            installBundledVoskModel()
             return
         }
         listening = true
@@ -805,12 +738,21 @@ private fun DialogApp() {
                         }
 
                         SettingsCard(title = "Распознавание речи", subtitle = "Встроенное распознавание без системного сервиса") {
-                            Text("Встроенный русский движок", fontWeight = FontWeight.SemiBold)
-                            Text(if (voskModelReady) "Модель установлена. Распознавание работает внутри приложения без Google Speech Services и без интернета." else "Загрузите русскую модель один раз (около 45 МБ). После установки распознавание будет работать офлайн.", fontSize = 13.sp, lineHeight = 19.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Button(onClick = { downloadVoskModel() }, enabled = !voskDownloading && !voskModelReady, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp)) {
-                                Text(when { voskModelReady -> "Русская модель установлена"; voskDownloading -> "Загрузка модели: $voskDownloadPercent%"; else -> "Загрузить встроенную модель (45 МБ)" })
-                            }
-                            if (voskDownloading) LinearProgressIndicator(progress = { voskDownloadPercent / 100f }, modifier = Modifier.fillMaxWidth())
+                            Text("Русская модель уже включена в APK", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                when {
+                                    voskModelReady -> "Модель подготовлена. Распознавание работает полностью офлайн — интернет и Google Speech Services не нужны."
+                                    voskDownloading -> "Копирую встроенную модель во внутреннюю память телефона. Это выполняется один раз после установки."
+                                    else -> "Компактная русская модель Vosk входит в установочный файл приложения. Дополнительная загрузка из интернета не требуется."
+                                },
+                                fontSize = 13.sp, lineHeight = 19.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (voskDownloading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            else if (!voskModelReady) OutlinedButton(
+                                onClick = { installBundledVoskModel() },
+                                modifier = Modifier.fillMaxWidth().height(48.dp),
+                                shape = RoundedCornerShape(16.dp)
+                            ) { Text("Подготовить встроенную модель") }
                             HorizontalDivider()
                             Text(
                                 "Выделение только одного выбранного голоса среди нескольких говорящих пока не поддерживается надёжно и требует отдельной технологии разделения голосов.",
