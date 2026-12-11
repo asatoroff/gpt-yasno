@@ -4,6 +4,9 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -59,6 +62,9 @@ private fun DialogApp() {
     var fontSize by remember { mutableFloatStateOf(prefs.getFloat("font_size", 32f).coerceIn(20f, 56f)) }
     var autoScroll by remember { mutableStateOf(prefs.getBoolean("auto_scroll", true)) }
     var transcript by remember { mutableStateOf("") }
+    var partialText by remember { mutableStateOf("") }
+    val recognitionHandler = remember { Handler(Looper.getMainLooper()) }
+    var restartPending by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Нажмите «Начать», чтобы распознать речь") }
     var recognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
     val scroll = rememberScrollState()
@@ -86,6 +92,8 @@ private fun DialogApp() {
 
     DisposableEffect(Unit) {
         onDispose {
+            listening = false
+            recognitionHandler.removeCallbacksAndMessages(null)
             recognizer?.destroy()
             activity?.window?.let {
                 WindowCompat.setDecorFitsSystemWindows(it, true)
@@ -102,10 +110,13 @@ private fun DialogApp() {
     }
 
     fun stop() {
-        recognizer?.stopListening()
+        listening = false
+        restartPending = false
+        recognitionHandler.removeCallbacksAndMessages(null)
+        partialText = ""
+        recognizer?.cancel()
         recognizer?.destroy()
         recognizer = null
-        listening = false
         status = "Распознавание остановлено"
     }
 
@@ -114,46 +125,92 @@ private fun DialogApp() {
             permission.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            status = "На устройстве нет доступного сервиса распознавания речи"
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            status = "Для автономного распознавания требуется Android 12 или новее."
             return
         }
+        if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+            status = "Локальный движок недоступен. Установите офлайн-пакет русского языка в настройках распознавания речи Android."
+            return
+        }
+
+        recognizer?.cancel()
         recognizer?.destroy()
-        val speech = SpeechRecognizer.createSpeechRecognizer(context)
+        val speech = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
         recognizer = speech
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU")
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
         }
+
+        fun scheduleNext(delayMs: Long = 450L) {
+            if (!listening || restartPending) return
+            restartPending = true
+            recognitionHandler.postDelayed({
+                restartPending = false
+                if (listening && recognizer === speech) {
+                    try {
+                        speech.startListening(intent)
+                    } catch (_: Exception) {
+                        scheduleNext(900L)
+                    }
+                }
+            }, delayMs)
+        }
+
         speech.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) { status = "Слушаю вас…" }
+            override fun onReadyForSpeech(params: Bundle?) { status = "Микрофон активен · слушаю…" }
             override fun onBeginningOfSpeech() { status = "Речь обнаружена" }
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() { status = "Обрабатываю речь…" }
+            override fun onEndOfSpeech() { status = "Распознаю фразу…" }
             override fun onError(error: Int) {
-                listening = false
-                status = "Ошибка распознавания ($error). Нажмите «Начать» снова."
+                partialText = ""
+                if (listening && error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS &&
+                    error != SpeechRecognizer.ERROR_CLIENT) {
+                    status = "Продолжаю слушать…"
+                    scheduleNext(if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1000L else 550L)
+                } else if (listening) {
+                    listening = false
+                    status = "Распознавание остановлено: ошибка $error"
+                }
             }
             override fun onResults(results: Bundle?) {
-                val line = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                if (line.isNotBlank()) transcript = listOf(transcript, line).filter { it.isNotBlank() }.joinToString("\\n")
-                if (listening) try { speech.startListening(intent) } catch (_: Exception) {
-                    listening = false
-                    status = "Не удалось продолжить распознавание"
+                val alternatives = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                val line = alternatives?.firstOrNull()?.trim().orEmpty()
+                if (line.isNotBlank()) {
+                    transcript = listOf(transcript, line).filter { it.isNotBlank() }.joinToString("\n")
+                }
+                partialText = ""
+                if (listening) {
+                    status = "Фраза добавлена · продолжаю слушать"
+                    scheduleNext(350L)
                 }
             }
             override fun onPartialResults(partialResults: Bundle?) {
-                val line = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                if (line.isNotBlank()) status = "Распознано: $line"
+                val line = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+                if (line.isNotBlank()) {
+                    partialText = line
+                    status = "Распознаю: $line"
+                }
             }
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
         listening = true
-        status = "Подключаю микрофон…"
-        speech.startListening(intent)
+        partialText = ""
+        status = "Запускаю локальное распознавание…"
+        try {
+            speech.startListening(intent)
+        } catch (_: Exception) {
+            status = "Не удалось запустить локальное распознавание"
+            listening = false
+        }
     }
 
     LaunchedEffect(transcript, autoScroll) {
@@ -226,7 +283,7 @@ private fun DialogApp() {
                         elevation = CardDefaults.cardElevation(defaultElevation = if (dark) 0.dp else 3.dp)
                     ) {
                         Box(modifier = Modifier.fillMaxSize()) {
-                            if (transcript.isBlank()) {
+                            if (transcript.isBlank() && partialText.isBlank()) {
                                 Column(
                                     modifier = Modifier.align(Alignment.Center).padding(28.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -244,7 +301,7 @@ private fun DialogApp() {
                                 }
                             } else {
                                 Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(if (fullScreen) 22.dp else 24.dp)) {
-                                    Text(transcript, fontSize = fontSize.sp,
+                                    Text(listOf(transcript, partialText).filter { it.isNotBlank() }.joinToString(" "), fontSize = fontSize.sp,
                                         lineHeight = (fontSize * 1.35f).sp,
                                         color = MaterialTheme.colorScheme.onSurface)
                                 }
@@ -265,7 +322,7 @@ private fun DialogApp() {
                                 Text(if (listening) "Остановить" else "Начать", fontSize = 16.sp)
                             }
                             OutlinedButton(
-                                onClick = { transcript = ""; status = "Текст очищен" },
+                                onClick = { transcript = ""; partialText = ""; status = "Текст очищен" },
                                 modifier = Modifier.height(58.dp),
                                 shape = RoundedCornerShape(18.dp)
                             ) {
