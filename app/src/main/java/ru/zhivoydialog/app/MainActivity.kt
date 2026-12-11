@@ -213,7 +213,7 @@ private fun DialogApp() {
         }
     }
 
-    LaunchedEffect(transcript, autoScroll) {
+    LaunchedEffect(transcript, partialText, autoScroll) {
         if (autoScroll) scroll.animateScrollTo(scroll.maxValue)
     }
 
