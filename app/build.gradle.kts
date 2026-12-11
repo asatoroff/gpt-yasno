@@ -1,3 +1,8 @@
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.zip.ZipInputStream
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -44,8 +49,8 @@ val prepareVoskRussianModel by tasks.registering {
         if (!modelFile.isFile) {
             val archive = layout.buildDirectory.file("downloads/vosk-model-small-ru-0.22.zip").get().asFile
             archive.parentFile.mkdirs()
-            val connection = java.net.URL("https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip")
-                .openConnection().apply {
+            val connection = (URL("https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip")
+                .openConnection() as HttpURLConnection).apply {
                     connectTimeout = 60000
                     readTimeout = 180000
                     setRequestProperty("User-Agent", "ZhivoyDialog-Gradle")
@@ -54,13 +59,13 @@ val prepareVoskRussianModel by tasks.registering {
             val temp = layout.buildDirectory.dir("tmp/vosk-model-ru").get().asFile
             temp.deleteRecursively()
             temp.mkdirs()
-            java.util.zip.ZipInputStream(archive.inputStream().buffered()).use { zip ->
+            ZipInputStream(archive.inputStream().buffered()).use { zip ->
                 while (true) {
                     val entry = zip.nextEntry ?: break
                     val name = entry.name.substringAfter('/', "")
                     if (name.isNotBlank()) {
                         val target = temp.resolve(name)
-                        if (!target.canonicalPath.startsWith(temp.canonicalPath + java.io.File.separator)) {
+                        if (!target.canonicalPath.startsWith(temp.canonicalPath + File.separator)) {
                             throw GradleException("Unsafe path in Vosk model archive")
                         }
                         if (entry.isDirectory) target.mkdirs()
