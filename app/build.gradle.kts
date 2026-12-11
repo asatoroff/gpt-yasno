@@ -31,3 +31,56 @@ dependencies {
     implementation("com.alphacephei:vosk-android:0.3.75")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
+
+
+// Fetch and package the official lightweight Russian Vosk model into the APK.
+// The archive is downloaded by the build machine, never by the installed app.
+val prepareVoskRussianModel by tasks.registering {
+    val assetsDir = layout.projectDirectory.dir("src/main/assets/vosk-model-ru")
+    outputs.dir(assetsDir)
+    doLast {
+        val modelRoot = assetsDir.asFile
+        val modelFile = modelRoot.resolve("am/final.mdl")
+        if (!modelFile.isFile) {
+            val archive = layout.buildDirectory.file("downloads/vosk-model-small-ru-0.22.zip").get().asFile
+            archive.parentFile.mkdirs()
+            val connection = java.net.URL("https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip")
+                .openConnection().apply {
+                    connectTimeout = 60000
+                    readTimeout = 180000
+                    setRequestProperty("User-Agent", "ZhivoyDialog-Gradle")
+                }
+            connection.getInputStream().use { input -> archive.outputStream().buffered().use { input.copyTo(it) } }
+            val temp = layout.buildDirectory.dir("tmp/vosk-model-ru").get().asFile
+            temp.deleteRecursively()
+            temp.mkdirs()
+            java.util.zip.ZipInputStream(archive.inputStream().buffered()).use { zip ->
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    val name = entry.name.substringAfter('/', "")
+                    if (name.isNotBlank()) {
+                        val target = temp.resolve(name)
+                        if (!target.canonicalPath.startsWith(temp.canonicalPath + java.io.File.separator)) {
+                            throw GradleException("Unsafe path in Vosk model archive")
+                        }
+                        if (entry.isDirectory) target.mkdirs()
+                        else {
+                            target.parentFile.mkdirs()
+                            target.outputStream().buffered().use { zip.copyTo(it) }
+                        }
+                    }
+                    zip.closeEntry()
+                }
+            }
+            if (!temp.resolve("am/final.mdl").isFile) throw GradleException("Invalid Russian Vosk model archive")
+            modelRoot.deleteRecursively()
+            if (!temp.renameTo(modelRoot)) {
+                temp.copyRecursively(modelRoot, overwrite = true)
+                temp.deleteRecursively()
+            }
+        }
+        if (!modelFile.isFile) throw GradleException("Russian Vosk model was not packaged")
+        println("Bundled Russian Vosk model: ${modelRoot.walkTopDown().filter { it.isFile }.count()} files")
+    }
+}
+tasks.named("preBuild").configure { dependsOn(prepareVoskRussianModel) }
