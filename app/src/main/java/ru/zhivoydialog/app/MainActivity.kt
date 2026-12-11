@@ -468,13 +468,13 @@ private fun DialogApp() {
                         Text(status, fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                             Button(
-                                onClick = { if (listening) stop() else start() },
+                                onClick = { if (paused) { paused = false; start() } else if (listening) stop() else start() },
                                 modifier = Modifier.weight(1f).height(58.dp),
                                 shape = RoundedCornerShape(18.dp)
                             ) {
                                 Icon(if (listening) Icons.Default.Stop else Icons.Default.Mic, contentDescription = null)
                                 Spacer(Modifier.width(9.dp))
-                                Text(if (listening) "Остановить" else "Начать", fontSize = 16.sp)
+                                Text(if (paused) "Продолжить" else if (listening) "Остановить" else "Начать", fontSize = 16.sp)
                             }
                             if (listening || paused) {
                                 OutlinedButton(
