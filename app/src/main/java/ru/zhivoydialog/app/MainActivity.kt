@@ -2,12 +2,15 @@ package ru.zhivoydialog.app
 
 import android.Manifest
 import android.content.Intent
+import android.content.Context
+import android.media.AudioManager
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.speech.ModelDownloadListener
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -68,6 +71,21 @@ private fun DialogApp() {
     var restartPending by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Нажмите «Начать», чтобы распознать речь") }
     var recognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
+    var downloader by remember { mutableStateOf<SpeechRecognizer?>(null) }
+    var downloadProgress by remember { mutableStateOf<Int?>(null) }
+    var downloadInProgress by remember { mutableStateOf(false) }
+    var downloadMessage by remember { mutableStateOf("") }
+    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    val savedMutedVolumes = remember { mutableMapOf<Int, Int>() }
+    val restoreMutedVolumes = remember {
+        Runnable {
+            savedMutedVolumes.toMap().forEach { (stream, volume) ->
+                try { audioManager.setStreamVolume(stream, volume, AudioManager.FLAG_REMOVE_SOUND_AND_VIBRATE) }
+                catch (_: Exception) {}
+            }
+            savedMutedVolumes.clear()
+        }
+    }
     val scroll = rememberScrollState()
 
     LaunchedEffect(dark, fontSize, autoScroll) {
@@ -95,7 +113,9 @@ private fun DialogApp() {
         onDispose {
             listening = false
             recognitionHandler.removeCallbacksAndMessages(null)
+            restoreMutedVolumes.run()
             recognizer?.destroy()
+            downloader?.destroy()
             activity?.window?.let {
                 WindowCompat.setDecorFitsSystemWindows(it, true)
                 WindowInsetsControllerCompat(it, it.decorView).show(WindowInsetsCompat.Type.systemBars())
@@ -110,8 +130,34 @@ private fun DialogApp() {
         else status = "Для распознавания речи нужен доступ к микрофону."
     }
 
+    fun restoreSystemSounds() {
+        recognitionHandler.removeCallbacks(restoreMutedVolumes)
+        restoreMutedVolumes.run()
+    }
+
+    fun startListeningQuietly(speech: SpeechRecognizer, intent: Intent) {
+        val streams = intArrayOf(AudioManager.STREAM_SYSTEM, AudioManager.STREAM_NOTIFICATION)
+        streams.forEach { stream ->
+            if (!savedMutedVolumes.containsKey(stream)) savedMutedVolumes[stream] = audioManager.getStreamVolume(stream)
+            try { audioManager.setStreamVolume(stream, 0, AudioManager.FLAG_REMOVE_SOUND_AND_VIBRATE) }
+            catch (_: Exception) {}
+        }
+        recognitionHandler.removeCallbacks(restoreMutedVolumes)
+        recognitionHandler.postDelayed({
+            if (listening && recognizer === speech) {
+                try { speech.startListening(intent) }
+                catch (_: Exception) {
+                    status = "Не удалось перезапустить распознавание"
+                    restoreSystemSounds()
+                }
+            } else restoreSystemSounds()
+        }, 220L)
+        recognitionHandler.postDelayed(restoreMutedVolumes, 1400L)
+    }
+
     fun stop() {
         listening = false
+        restoreSystemSounds()
         restartPending = false
         recognitionHandler.removeCallbacksAndMessages(null)
         partialText = ""
@@ -128,26 +174,85 @@ private fun DialogApp() {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU")
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         }
-        if (Build.VERSION.SDK_INT >= 33) {
+        downloadProgress = null
+        downloadInProgress = false
+        downloadMessage = ""
+        if (Build.VERSION.SDK_INT >= 34) {
             if (!SpeechRecognizer.isRecognitionAvailable(context)) {
                 status = "Системный сервис распознавания речи не найден на устройстве."
+                downloadMessage = status
                 return
             }
-            val downloader = SpeechRecognizer.createSpeechRecognizer(context)
+            val requestRecognizer = SpeechRecognizer.createSpeechRecognizer(context)
+            downloader?.destroy()
+            downloader = requestRecognizer
+            downloadInProgress = true
+            downloadMessage = "Подключение к сервису загрузки…"
             try {
-                downloader.triggerModelDownload(languageIntent)
-                status = "Отправлен запрос на загрузку русского языкового пакета. Если система покажет подтверждение, разрешите загрузку. После установки можно работать без интернета."
+                requestRecognizer.triggerModelDownload(languageIntent, context.mainExecutor,
+                    object : ModelDownloadListener {
+                        override fun onProgress(completedPercent: Int) {
+                            downloadProgress = completedPercent.coerceIn(0, 100)
+                            downloadInProgress = true
+                            downloadMessage = "Загрузка русского языкового пакета: ${downloadProgress}%"
+                            status = downloadMessage
+                        }
+                        override fun onSuccess() {
+                            downloadProgress = 100
+                            downloadInProgress = false
+                            downloadMessage = "Русский языковой пакет готов к использованию."
+                            status = downloadMessage
+                            requestRecognizer.destroy()
+                            if (downloader === requestRecognizer) downloader = null
+                        }
+                        override fun onScheduled() {
+                            downloadInProgress = false
+                            downloadMessage = "Загрузка поставлена в очередь Android. Для отложенной загрузки система не сообщает процент."
+                            status = downloadMessage
+                            requestRecognizer.destroy()
+                            if (downloader === requestRecognizer) downloader = null
+                        }
+                        override fun onError(error: Int) {
+                            downloadInProgress = false
+                            downloadMessage = "Не удалось загрузить языковой пакет (ошибка $error). Проверьте интернет и настройки распознавания речи."
+                            status = downloadMessage
+                            requestRecognizer.destroy()
+                            if (downloader === requestRecognizer) downloader = null
+                        }
+                    })
+                status = "Запрос на загрузку русского языка отправлен."
+            } catch (_: Exception) {
+                downloadInProgress = false
+                downloadMessage = "Не удалось запросить загрузку. Откройте настройки распознавания речи Android."
+                status = downloadMessage
+                requestRecognizer.destroy()
+                if (downloader === requestRecognizer) downloader = null
+            }
+        } else if (Build.VERSION.SDK_INT >= 33) {
+            if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+                status = "Системный сервис распознавания речи не найден на устройстве."
+                downloadMessage = status
+                return
+            }
+            val requestRecognizer = SpeechRecognizer.createSpeechRecognizer(context)
+            try {
+                requestRecognizer.triggerModelDownload(languageIntent)
+                status = "Запрос отправлен. Android 13 не передаёт приложению процент загрузки."
+                downloadMessage = status
             } catch (_: Exception) {
                 status = "Не удалось запросить загрузку. Откройте настройки распознавания речи Android."
+                downloadMessage = status
             } finally {
-                downloader.destroy()
+                requestRecognizer.destroy()
             }
         } else {
             try {
                 context.startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 status = "Откройте настройки распознавания речи и загрузите русский офлайн-пакет, если он доступен."
+                downloadMessage = status
             } catch (_: Exception) {
                 status = "Откройте настройки Android → Язык и ввод → Распознавание речи."
+                downloadMessage = status
             }
         }
     }
@@ -177,8 +282,19 @@ private fun DialogApp() {
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
+            if (Build.VERSION.SDK_INT >= 33) {
+                putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION,
+                    RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+                putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
+                putExtra(RecognizerIntent.EXTRA_ENABLE_BIASING_DEVICE_CONTEXT, true)
+                putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, arrayListOf(
+                    "Живой диалог", "слабослышащий", "слабослышащие", "глухой", "глухие",
+                    "распознавание речи", "русский язык", "переводчик", "сурдопереводчик",
+                    "Здравствуйте", "пожалуйста", "спасибо"
+                ))
+            }
         }
 
         fun scheduleNext(delayMs: Long = 450L) {
@@ -188,7 +304,7 @@ private fun DialogApp() {
                 restartPending = false
                 if (listening && recognizer === speech) {
                     try {
-                        speech.startListening(intent)
+                        startListeningQuietly(speech, intent)
                     } catch (_: Exception) {
                         scheduleNext(900L)
                     }
@@ -214,14 +330,27 @@ private fun DialogApp() {
                 }
             }
             override fun onResults(results: Bundle?) {
-                val alternatives = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                val line = alternatives?.firstOrNull()?.trim().orEmpty()
+                val line = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
                 if (line.isNotBlank()) {
                     transcript = listOf(transcript, line).filter { it.isNotBlank() }.joinToString("\n")
                 }
                 partialText = ""
                 if (listening) {
                     status = "Фраза добавлена · продолжаю слушать"
+                    scheduleNext(350L)
+                }
+            }
+            override fun onSegmentResults(segmentResults: Bundle?) {
+                val line = segmentResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+                if (line.isNotBlank()) {
+                    transcript = listOf(transcript, line).filter { it.isNotBlank() }.joinToString("\n")
+                    partialText = ""
+                    status = "Фраза добавлена · продолжаю слушать"
+                }
+            }
+            override fun onEndOfSegmentedSession() {
+                if (listening) {
+                    status = "Продолжаю слушать…"
                     scheduleNext(350L)
                 }
             }
@@ -238,7 +367,7 @@ private fun DialogApp() {
         partialText = ""
         status = "Запускаю локальное распознавание…"
         try {
-            speech.startListening(intent)
+            startListeningQuietly(speech, intent)
         } catch (_: Exception) {
             status = "Не удалось запустить локальное распознавание"
             listening = false
@@ -438,9 +567,25 @@ private fun DialogApp() {
                             Button(
                                 onClick = { downloadRussianLanguage() },
                                 modifier = Modifier.fillMaxWidth().height(52.dp),
-                                shape = RoundedCornerShape(16.dp)
+                                shape = RoundedCornerShape(16.dp),
+                                enabled = !downloadInProgress
                             ) {
-                                Text("Скачать русский язык")
+                                Text(if (downloadInProgress) "Загрузка…" else "Скачать русский язык")
+                            }
+                            if (downloadProgress != null) {
+                                LinearProgressIndicator(
+                                    progress = { (downloadProgress ?: 0) / 100f },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Text("${downloadProgress}% загружено", fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold)
+                            } else if (downloadInProgress) {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
+                            if (downloadMessage.isNotBlank()) {
+                                Text(downloadMessage, fontSize = 12.sp, lineHeight = 17.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Text(
                                 "После загрузки проверьте, что локальное распознавание доступно, и нажмите «Начать» на вкладке «Диалог».",
