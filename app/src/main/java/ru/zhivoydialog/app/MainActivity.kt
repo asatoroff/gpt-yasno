@@ -191,7 +191,6 @@ private fun DialogApp() {
         recognizer = null
         try { audioRecord?.stop() } catch (_: Exception) {}
         audioRecord = null
-        try { sherpaRecognizer?.release() } catch (_: Exception) {}
         sherpaRecognizer = null
         status = "Распознавание остановлено"
     }
@@ -358,7 +357,7 @@ private fun DialogApp() {
                                 if (listening) {
                                     transcript = listOf(transcript, recognized)
                                         .filter { it.isNotBlank() }
-                                        .joinToString("\\n")
+                                        .joinToString("\n")
                                     partialText = ""
                                     status = "Фраза распознана · продолжаю слушать"
                                 }
@@ -667,7 +666,6 @@ private fun DialogApp() {
                                                 recognizer?.destroy()
                                                 recognizer = null
                                                 try { audioRecord?.stop() } catch (_: Exception) {}
-                                                try { sherpaRecognizer?.release() } catch (_: Exception) {}
                                                 sherpaRecognizer = null
                                                 audioRecord = null
                                                 status = "Пауза · микрофон отключён"
