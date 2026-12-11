@@ -51,6 +51,15 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import org.vosk.Model
+import org.vosk.Recognizer
+import org.vosk.android.SpeechService
+import org.vosk.android.RecognitionListener as VoskRecognitionListener
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.net.URL
+import java.util.zip.ZipInputStream
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -83,6 +92,13 @@ private fun DialogApp() {
     var downloadProgress by remember { mutableStateOf<Int?>(null) }
     var downloadInProgress by remember { mutableStateOf(false) }
     var downloadMessage by remember { mutableStateOf("") }
+    val voskModelDir = remember { File(context.filesDir, "vosk-model-ru") }
+    var voskModelReady by remember { mutableStateOf(File(voskModelDir, "am/final.mdl").exists()) }
+    var voskDownloading by remember { mutableStateOf(false) }
+    var voskDownloadPercent by remember { mutableIntStateOf(0) }
+    var voskModel by remember { mutableStateOf<Model?>(null) }
+    var voskRecognizer by remember { mutableStateOf<Recognizer?>(null) }
+    var voskService by remember { mutableStateOf<SpeechService?>(null) }
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     val savedMutedVolumes = remember { mutableMapOf<Int, Int>() }
     val restoreMutedVolumes = remember {
@@ -128,6 +144,8 @@ private fun DialogApp() {
             restoreMutedVolumes.run()
             recognizer?.destroy()
             downloader?.destroy()
+            try { voskService?.cancel(); voskService?.shutdown() } catch (_: Exception) {}
+            try { voskRecognizer?.close(); voskModel?.close() } catch (_: Exception) {}
             activity?.window?.let {
                 WindowCompat.setDecorFitsSystemWindows(it, true)
                 WindowInsetsControllerCompat(it, it.decorView).show(WindowInsetsCompat.Type.systemBars())
@@ -177,6 +195,10 @@ private fun DialogApp() {
         recognizer?.cancel()
         recognizer?.destroy()
         recognizer = null
+        try { voskService?.cancel(); voskService?.shutdown() } catch (_: Exception) {}
+        voskService = null
+        try { voskRecognizer?.close() } catch (_: Exception) {}
+        voskRecognizer = null
         status = "Распознавание остановлено"
     }
 
@@ -270,11 +292,131 @@ private fun DialogApp() {
         }
     }
 
+    fun downloadVoskModel() {
+        if (voskDownloading || voskModelReady) return
+        voskDownloading = true
+        voskDownloadPercent = 0
+        status = "Загружаю встроенную русскую модель…"
+        Thread {
+            val archive = File(context.cacheDir, "vosk-ru-model.zip")
+            try {
+                val connection = URL("https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip").openConnection()
+                connection.connectTimeout = 20000
+                connection.readTimeout = 30000
+                connection.getInputStream().use { input ->
+                    FileOutputStream(archive).use { output ->
+                        val buffer = ByteArray(65536)
+                        var total = 0L
+                        val length = connection.contentLengthLong
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            output.write(buffer, 0, count)
+                            total += count
+                            if (length > 0) {
+                                val percent = ((total * 100) / length).toInt().coerceIn(0, 99)
+                                recognitionHandler.post { voskDownloadPercent = percent }
+                            }
+                        }
+                    }
+                }
+                val tempDir = File(context.filesDir, "vosk-model-temp")
+                tempDir.deleteRecursively()
+                tempDir.mkdirs()
+                ZipInputStream(archive.inputStream().buffered()).use { zip ->
+                    while (true) {
+                        val entry = zip.nextEntry ?: break
+                        val name = entry.name.substringAfter('/', "")
+                        if (name.isNotBlank()) {
+                            val out = File(tempDir, name)
+                            if (!out.canonicalPath.startsWith(tempDir.canonicalPath + File.separator)) error("Некорректный архив модели")
+                            if (entry.isDirectory) out.mkdirs() else {
+                                out.parentFile?.mkdirs()
+                                FileOutputStream(out).use { zip.copyTo(it) }
+                            }
+                        }
+                        zip.closeEntry()
+                    }
+                }
+                if (!File(tempDir, "am/final.mdl").exists()) error("Архив модели повреждён")
+                voskModelDir.deleteRecursively()
+                if (!tempDir.renameTo(voskModelDir)) error("Не удалось установить модель")
+                archive.delete()
+                recognitionHandler.post {
+                    voskModelReady = true
+                    voskDownloading = false
+                    voskDownloadPercent = 100
+                    status = "Встроенная русская модель установлена. Можно нажать «Начать»."
+                }
+            } catch (e: Exception) {
+                archive.delete()
+                recognitionHandler.post {
+                    voskDownloading = false
+                    status = "Не удалось загрузить модель: ${e.localizedMessage ?: "ошибка сети"}"
+                }
+            }
+        }.start()
+    }
+
+    fun startVosk() {
+        if (!voskModelReady) {
+            status = "Сначала загрузите встроенную русскую модель во вкладке «Настройки»."
+            return
+        }
+        listening = true
+        paused = false
+        partialText = ""
+        status = "Запускаю встроенное распознавание…"
+        Thread {
+            try {
+                val model = voskModel ?: Model(voskModelDir.absolutePath).also { voskModel = it }
+                val rec = Recognizer(model, 16000.0f)
+                val service = SpeechService(rec, 16000.0f)
+                voskRecognizer = rec
+                voskService = service
+                recognitionHandler.post {
+                    if (listening) {
+                        status = "Встроенный микрофон активен · слушаю…"
+                        service.startListening(object : VoskRecognitionListener {
+                            override fun onPartialResult(hypothesis: String) {
+                                try { partialText = JSONObject(hypothesis).optString("partial") } catch (_: Exception) {}
+                            }
+                            override fun onResult(hypothesis: String) {
+                                try {
+                                    val value = JSONObject(hypothesis).optString("text").trim()
+                                    if (value.isNotBlank()) transcript = listOf(transcript, value).filter { it.isNotBlank() }.joinToString("\\n")
+                                    partialText = ""
+                                    status = "Фраза добавлена · продолжаю слушать"
+                                } catch (_: Exception) {}
+                            }
+                            override fun onFinalResult(hypothesis: String) { onResult(hypothesis) }
+                            override fun onError(exception: Exception) {
+                                listening = false
+                                status = "Ошибка встроенного распознавания: ${exception.localizedMessage}"
+                            }
+                            override fun onTimeout() {}
+                        })
+                    } else {
+                        service.shutdown()
+                        rec.close()
+                    }
+                }
+            } catch (e: Exception) {
+                recognitionHandler.post {
+                    listening = false
+                    status = "Не удалось запустить встроенный движок: ${e.localizedMessage}"
+                }
+            }
+        }.start()
+    }
+
     fun start() {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             permission.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
+        startVosk()
+        return
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             status = "На устройстве не найден системный сервис распознавания речи."
             return
@@ -511,6 +653,10 @@ private fun DialogApp() {
                                                 recognizer?.cancel()
                                                 recognizer?.destroy()
                                                 recognizer = null
+                                                try { voskService?.cancel(); voskService?.shutdown() } catch (_: Exception) {}
+                                                voskService = null
+                                                try { voskRecognizer?.close() } catch (_: Exception) {}
+                                                voskRecognizer = null
                                                 status = "Пауза · микрофон отключён"
                                             }
                                         },
@@ -612,7 +758,14 @@ private fun DialogApp() {
                             }
                         }
 
-                        SettingsCard(title = "Распознавание речи", subtitle = "Выберите способ распознавания") {
+                        SettingsCard(title = "Распознавание речи", subtitle = "Встроенное распознавание без системного сервиса") {
+                            Text("Встроенный русский движок", fontWeight = FontWeight.SemiBold)
+                            Text(if (voskModelReady) "Модель установлена. Распознавание работает внутри приложения без Google Speech Services и без интернета." else "Загрузите русскую модель один раз (около 45 МБ). После установки распознавание будет работать офлайн.", fontSize = 13.sp, lineHeight = 19.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Button(onClick = { downloadVoskModel() }, enabled = !voskDownloading && !voskModelReady, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp)) {
+                                Text(when { voskModelReady -> "Русская модель установлена"; voskDownloading -> "Загрузка модели: $voskDownloadPercent%"; else -> "Загрузить встроенную модель (45 МБ)" })
+                            }
+                            if (voskDownloading) LinearProgressIndicator(progress = { voskDownloadPercent / 100f }, modifier = Modifier.fillMaxWidth())
+                            HorizontalDivider()
                             Text("Режим работы", fontWeight = FontWeight.Medium)
                             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                                 SegmentedButton(
