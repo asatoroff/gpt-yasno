@@ -5,6 +5,8 @@ import android.content.Intent
 import android.content.Context
 import android.media.AudioManager
 import android.content.pm.PackageManager
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Build
 import android.os.Handler
@@ -62,6 +64,7 @@ private fun DialogApp() {
     var dark by remember { mutableStateOf(prefs.getBoolean("dark_theme", false)) }
     var tab by remember { mutableIntStateOf(0) }
     var listening by remember { mutableStateOf(false) }
+    var paused by remember { mutableStateOf(false) }
     var fullScreen by remember { mutableStateOf(false) }
     var fontSize by remember { mutableFloatStateOf(prefs.getFloat("font_size", 32f).coerceIn(20f, 56f)) }
     var autoScroll by remember { mutableStateOf(prefs.getBoolean("auto_scroll", true)) }
@@ -110,8 +113,11 @@ private fun DialogApp() {
     }
 
     DisposableEffect(Unit) {
+        activity?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose {
             listening = false
+            paused = false
+            activity?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             recognitionHandler.removeCallbacksAndMessages(null)
             restoreMutedVolumes.run()
             recognizer?.destroy()
@@ -157,6 +163,7 @@ private fun DialogApp() {
 
     fun stop() {
         listening = false
+        paused = false
         restoreSystemSounds()
         restartPending = false
         recognitionHandler.removeCallbacksAndMessages(null)
@@ -346,6 +353,7 @@ private fun DialogApp() {
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
         listening = true
+        paused = false
         partialText = ""
         status = "Запускаю локальное распознавание…"
         try {
@@ -413,6 +421,10 @@ private fun DialogApp() {
                             }
                         }
                         Spacer(Modifier.weight(1f))
+                        OutlinedButton(onClick = {
+                            val currentlyLandscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                            activity?.requestedOrientation = if (currentlyLandscape) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                        }) { Text("Поворот") }
                         IconButton(onClick = { fullScreen = !fullScreen }) {
                             Icon(if (fullScreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
                                 contentDescription = if (fullScreen) "Выйти из полного экрана" else "Полный экран")
@@ -463,6 +475,29 @@ private fun DialogApp() {
                                 Icon(if (listening) Icons.Default.Stop else Icons.Default.Mic, contentDescription = null)
                                 Spacer(Modifier.width(9.dp))
                                 Text(if (listening) "Остановить" else "Начать", fontSize = 16.sp)
+                            }
+                            if (listening || paused) {
+                                OutlinedButton(
+                                    onClick = {
+                                        if (paused) {
+                                            paused = false
+                                            start()
+                                        } else {
+                                            listening = false
+                                            paused = true
+                                            restartPending = false
+                                            recognitionHandler.removeCallbacksAndMessages(null)
+                                            restoreSystemSounds()
+                                            partialText = ""
+                                            recognizer?.cancel()
+                                            recognizer?.destroy()
+                                            recognizer = null
+                                            status = "Пауза · микрофон отключён"
+                                        }
+                                    },
+                                    modifier = Modifier.height(58.dp),
+                                    shape = RoundedCornerShape(18.dp)
+                                ) { Text(if (paused) "Продолжить" else "Пауза") }
                             }
                             OutlinedButton(
                                 onClick = { transcript = ""; partialText = ""; status = "Текст очищен" },
