@@ -8,26 +8,37 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Brightness4
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -38,20 +49,55 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun DialogApp() {
-    val context = LocalContext.current
-    var dark by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val activity = context as? ComponentActivity
+    val prefs = remember { context.getSharedPreferences("dialog_settings", 0) }
+    var dark by remember { mutableStateOf(prefs.getBoolean("dark_theme", false)) }
     var tab by remember { mutableIntStateOf(0) }
     var listening by remember { mutableStateOf(false) }
     var fullScreen by remember { mutableStateOf(false) }
-    var fontSize by remember { mutableFloatStateOf(30f) }
-    var autoScroll by remember { mutableStateOf(true) }
+    var fontSize by remember { mutableFloatStateOf(prefs.getFloat("font_size", 32f).coerceIn(20f, 56f)) }
+    var autoScroll by remember { mutableStateOf(prefs.getBoolean("auto_scroll", true)) }
     var transcript by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("Нажмите «Начать», чтобы распознать речь") }
     var recognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
     val scroll = rememberScrollState()
 
+    LaunchedEffect(dark, fontSize, autoScroll) {
+        prefs.edit()
+            .putBoolean("dark_theme", dark)
+            .putFloat("font_size", fontSize)
+            .putBoolean("auto_scroll", autoScroll)
+            .apply()
+    }
+
+    LaunchedEffect(fullScreen) {
+        val window = activity?.window ?: return@LaunchedEffect
+        WindowCompat.setDecorFitsSystemWindows(window, !fullScreen)
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        if (fullScreen) {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            recognizer?.destroy()
+            activity?.window?.let {
+                WindowCompat.setDecorFitsSystemWindows(it, true)
+                WindowInsetsControllerCompat(it, it.decorView).show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    BackHandler(enabled = fullScreen) { fullScreen = false }
+
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) status = "Разрешение получено. Нажмите «Начать»."
+        if (granted) status = "Доступ к микрофону получен. Нажмите «Начать»."
         else status = "Для распознавания речи нужен доступ к микрофону."
     }
 
@@ -82,25 +128,31 @@ private fun DialogApp() {
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
         speech.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) { status = "Слушаю…" }
+            override fun onReadyForSpeech(params: Bundle?) { status = "Слушаю вас…" }
             override fun onBeginningOfSpeech() { status = "Речь обнаружена" }
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() { status = "Обрабатываю…" }
-            override fun onError(error: Int) { listening = false; status = "Ошибка распознавания ($error). Нажмите «Начать» снова." }
+            override fun onEndOfSpeech() { status = "Обрабатываю речь…" }
+            override fun onError(error: Int) {
+                listening = false
+                status = "Ошибка распознавания ($error). Нажмите «Начать» снова."
+            }
             override fun onResults(results: Bundle?) {
                 val line = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                if (line.isNotBlank()) transcript = listOf(transcript, line).filter { it.isNotBlank() }.joinToString("\n")
-                if (listening) try { speech.startListening(intent) } catch (_: Exception) { listening = false }
+                if (line.isNotBlank()) transcript = listOf(transcript, line).filter { it.isNotBlank() }.joinToString("\\n")
+                if (listening) try { speech.startListening(intent) } catch (_: Exception) {
+                    listening = false
+                    status = "Не удалось продолжить распознавание"
+                }
             }
             override fun onPartialResults(partialResults: Bundle?) {
                 val line = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                if (line.isNotBlank()) status = line
+                if (line.isNotBlank()) status = "Распознано: $line"
             }
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
         listening = true
-        status = "Запускаю распознавание…"
+        status = "Подключаю микрофон…"
         speech.startListening(intent)
     }
 
@@ -108,58 +160,223 @@ private fun DialogApp() {
         if (autoScroll) scroll.animateScrollTo(scroll.maxValue)
     }
 
-    val background = if (dark) Color(0xFF101418) else Color(0xFFF7F8FA)
-    val foreground = if (dark) Color(0xFFF4F6F8) else Color(0xFF17202A)
-    MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
-        Column(Modifier.fillMaxSize().padding(12.dp).then(Modifier), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (!fullScreen) {
-                Text("Живой диалог", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = foreground)
-                TabRow(selectedTabIndex = tab) {
-                    Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Диалог") })
-                    Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Настройки") })
+    val scheme = if (dark) darkColorScheme(
+        primary = Color(0xFF9CCBFF),
+        secondary = Color(0xFFB7C9E2),
+        background = Color(0xFF101820),
+        surface = Color(0xFF19232D)
+    ) else lightColorScheme(
+        primary = Color(0xFF245B9A),
+        secondary = Color(0xFF52749B),
+        background = Color(0xFFF3F6FA),
+        surface = Color(0xFFFFFFFF)
+    )
+
+    MaterialTheme(colorScheme = scheme) {
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(horizontal = if (fullScreen) 0.dp else 18.dp)
+                    .padding(top = if (fullScreen) 0.dp else 14.dp, bottom = if (fullScreen) 0.dp else 14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                if (!fullScreen) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Живой диалог", fontSize = 27.sp, fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground)
+                            Text("Общение без барьеров", fontSize = 14.sp,
+                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
+                        }
+                        IconButton(onClick = { tab = if (tab == 0) 1 else 0 }) {
+                            Icon(Icons.Default.Settings, contentDescription = "Настройки")
+                        }
+                    }
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        SegmentedButton(selected = tab == 0, onClick = { tab = 0 }, shape = SegmentedButtonDefaults.itemShape(0, 2)) {
+                            Text("Диалог")
+                        }
+                        SegmentedButton(selected = tab == 1, onClick = { tab = 1 }, shape = SegmentedButtonDefaults.itemShape(1, 2)) {
+                            Text("Настройки")
+                        }
+                    }
+                }
+
+                if (tab == 0 || fullScreen) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        if (!fullScreen) {
+                            Surface(color = if (listening) Color(0xFFDCF5E5) else MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(50)) {
+                                Text(if (listening) "●  Микрофон включён" else "●  Готов к работе",
+                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                                    color = if (listening) Color(0xFF176B3A) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        IconButton(onClick = { fullScreen = !fullScreen }) {
+                            Icon(if (fullScreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                                contentDescription = if (fullScreen) "Выйти из полного экрана" else "Полный экран")
+                        }
+                    }
+
+                    Card(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        shape = RoundedCornerShape(if (fullScreen) 0.dp else 26.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = if (dark) 0.dp else 3.dp)
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            if (transcript.isBlank()) {
+                                Column(
+                                    modifier = Modifier.align(Alignment.Center).padding(28.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(Icons.Default.TextFields, contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                                        modifier = Modifier.size(46.dp))
+                                    Text("Здесь появится речь собеседника",
+                                        fontSize = 19.sp, fontWeight = FontWeight.SemiBold,
+                                        textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurface)
+                                    Text("Нажмите «Начать», и приложение преобразует речь в текст",
+                                        fontSize = 14.sp, textAlign = TextAlign.Center,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            } else {
+                                Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(if (fullScreen) 22.dp else 24.dp)) {
+                                    Text(transcript, fontSize = fontSize.sp,
+                                        lineHeight = (fontSize * 1.35f).sp,
+                                        color = MaterialTheme.colorScheme.onSurface)
+                                }
+                            }
+                        }
+                    }
+
+                    if (!fullScreen) {
+                        Text(status, fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                onClick = { if (listening) stop() else start() },
+                                modifier = Modifier.weight(1f).height(58.dp),
+                                shape = RoundedCornerShape(18.dp)
+                            ) {
+                                Icon(if (listening) Icons.Default.Stop else Icons.Default.Mic, contentDescription = null)
+                                Spacer(Modifier.width(9.dp))
+                                Text(if (listening) "Остановить" else "Начать", fontSize = 16.sp)
+                            }
+                            OutlinedButton(
+                                onClick = { transcript = ""; status = "Текст очищен" },
+                                modifier = Modifier.height(58.dp),
+                                shape = RoundedCornerShape(18.dp)
+                            ) {
+                                Icon(Icons.Default.DeleteOutline, contentDescription = null)
+                                Spacer(Modifier.width(5.dp))
+                                Text("Очистить")
+                            }
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        SettingsCard(title = "Внешний вид", subtitle = "Настройте отображение под себя") {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Brightness4, contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text("Тёмная тема", fontWeight = FontWeight.Medium)
+                                    Text("Комфортно при слабом освещении", fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Switch(checked = dark, onCheckedChange = { dark = it })
+                            }
+                            HorizontalDivider()
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.TextFields, contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text("Размер текста", fontWeight = FontWeight.Medium)
+                                    Text("${fontSize.toInt()} sp", fontSize = 13.sp,
+                                        color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                            Slider(value = fontSize, onValueChange = { fontSize = it },
+                                valueRange = 20f..56f, steps = 17)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Меньше", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("Больше", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Surface(color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                                Text("Пример отображения текста",
+                                    modifier = Modifier.padding(14.dp), fontSize = fontSize.sp,
+                                    lineHeight = (fontSize * 1.25f).sp,
+                                    color = MaterialTheme.colorScheme.onSurface)
+                            }
+                        }
+
+                        SettingsCard(title = "Удобство", subtitle = "Поведение окна диалога") {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Автопрокрутка", fontWeight = FontWeight.Medium)
+                                    Text("Новый текст будет автоматически появляться внизу",
+                                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Switch(checked = autoScroll, onCheckedChange = { autoScroll = it })
+                            }
+                            HorizontalDivider()
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Полноэкранный режим", fontWeight = FontWeight.Medium)
+                                    Text("Скрывает системные панели Android",
+                                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                OutlinedButton(onClick = { tab = 0; fullScreen = true }) {
+                                    Icon(Icons.Default.Fullscreen, contentDescription = null)
+                                }
+                            }
+                        }
+
+                        SettingsCard(title = "Распознавание речи", subtitle = "О текущих возможностях") {
+                            Text(
+                                "Приложение использует системный сервис распознавания Android. Выделение только одного выбранного голоса среди нескольких говорящих пока не поддерживается надёжно и требует отдельной технологии разделения голосов.",
+                                fontSize = 14.sp, lineHeight = 20.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
             }
-            if (tab == 0 || fullScreen) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    IconButton(onClick = { fullScreen = !fullScreen }) { Icon(Icons.Default.Fullscreen, contentDescription = "Полный экран") }
-                }
-                Surface(Modifier.weight(1f).fillMaxWidth(), color = if (dark) Color(0xFF202830) else Color.White, shape = MaterialTheme.shapes.large) {
-                    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(18.dp)) {
-                        Text(
-                            transcript.ifBlank { "Здесь будет отображаться распознанная речь…" },
-                            fontSize = fontSize.sp,
-                            lineHeight = (fontSize * 1.35f).sp,
-                            color = foreground
-                        )
-                    }
-                }
-                Text(status, color = foreground.copy(alpha = 0.7f), fontSize = 13.sp)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { if (listening) stop() else start() }, modifier = Modifier.weight(1f)) {
-                        Icon(if (listening) Icons.Default.Stop else Icons.Default.Mic, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (listening) "Остановить" else "Начать")
-                    }
-                    OutlinedButton(onClick = { transcript = ""; status = "Текст очищен" }) { Text("Очистить") }
-                }
-            } else {
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Настройки", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = foreground)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Тёмная тема", color = foreground, modifier = Modifier.weight(1f))
-                        Switch(checked = dark, onCheckedChange = { dark = it })
-                    }
-                    Text("Размер текста: ${fontSize.toInt()} sp", color = foreground)
-                    Slider(value = fontSize, onValueChange = { fontSize = it }, valueRange = 20f..48f)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Автопрокрутка", color = foreground, modifier = Modifier.weight(1f))
-                        Switch(checked = autoScroll, onCheckedChange = { autoScroll = it })
-                    }
-                    Text("Калибровка и фильтрация голоса", fontWeight = FontWeight.SemiBold, color = foreground)
-                    Text("Эти параметры пока являются демонстрационными. Стандартный Android SpeechRecognizer не умеет надёжно выделять одного выбранного говорящего среди других голосов.", color = foreground)
-                    OutlinedButton(onClick = { tab = 0 }, modifier = Modifier.fillMaxWidth()) { Text("Вернуться к диалогу") }
-                }
+        }
+    }
+}
+
+@Composable
+private fun SettingsCard(
+    title: String,
+    subtitle: String,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface)
+                Text(subtitle, fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            content()
         }
     }
 }
