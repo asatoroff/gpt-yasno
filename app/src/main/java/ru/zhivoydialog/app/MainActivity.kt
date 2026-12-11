@@ -337,7 +337,11 @@ private fun DialogApp() {
         }.start()
     }
 
-    LaunchedEffect(Unit) {\n        if (!voskModelReady) installBundledVoskModel()\n    }\n\n    fun startVosk() {
+    LaunchedEffect(Unit) {
+        if (!voskModelReady) installBundledVoskModel()
+    }
+
+    fun startVosk() {
         if (!voskModelReady) {
             status = "Подготавливаю встроенную русскую модель. Подождите немного и нажмите «Начать» ещё раз."\n            installBundledVoskModel()
             return
