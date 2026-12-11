@@ -296,18 +296,32 @@ private fun DialogApp() {
         if (voskDownloading || voskModelReady) return
         voskDownloading = true
         voskDownloadPercent = 0
-        status = "Загружаю встроенную русскую модель…"
+        status = "Подключаюсь к серверу русской модели…"
         Thread {
             val archive = File(context.cacheDir, "vosk-ru-model.zip")
+            var connection: java.net.HttpURLConnection? = null
             try {
-                val connection = URL("https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip").openConnection()
-                connection.connectTimeout = 20000
-                connection.readTimeout = 30000
-                connection.getInputStream().use { input ->
+                // Android 11: allow a slow mobile connection to finish the 45 MB download.
+                connection = (URL("https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip")
+                    .openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 45000
+                    readTimeout = 120000
+                    instanceFollowRedirects = true
+                    useCaches = false
+                    requestMethod = "GET"
+                    setRequestProperty("User-Agent", "ZhivoyDialog-Android")
+                    setRequestProperty("Accept", "application/zip, */*")
+                }
+                connection.connect()
+                val response = connection.responseCode
+                if (response !in 200..299) error("Сервер вернул HTTP $response")
+                val length = connection.contentLengthLong
+                if (length == 0L) error("Сервер вернул пустой файл")
+                connection.inputStream.use { input ->
                     FileOutputStream(archive).use { output ->
                         val buffer = ByteArray(65536)
                         var total = 0L
-                        val length = connection.contentLengthLong
+                        var lastPercent = -1
                         while (true) {
                             val count = input.read(buffer)
                             if (count < 0) break
@@ -315,22 +329,43 @@ private fun DialogApp() {
                             total += count
                             if (length > 0) {
                                 val percent = ((total * 100) / length).toInt().coerceIn(0, 99)
-                                recognitionHandler.post { voskDownloadPercent = percent }
+                                if (percent != lastPercent) {
+                                    lastPercent = percent
+                                    recognitionHandler.post {
+                                        voskDownloadPercent = percent
+                                        status = "Загружаю русскую модель: $percent%"
+                                    }
+                                }
                             }
                         }
+                        output.fd.sync()
+                        if (length > 0 && total != length) error("Загрузка прервалась: получено $total из $length байт")
+                        if (total < 1024L * 1024L) error("Получен слишком маленький файл ($total байт)")
                     }
                 }
+                // Check ZIP signature before extraction; this also catches HTML error pages.
+                archive.inputStream().use { input ->
+                    val signature = ByteArray(4)
+                    if (input.read(signature) != 4 || signature[0] != 0x50.toByte() ||
+                        signature[1] != 0x4b.toByte()) error("Сервер прислал не ZIP-архив")
+                }
+
                 val tempDir = File(context.filesDir, "vosk-model-temp")
                 tempDir.deleteRecursively()
-                tempDir.mkdirs()
+                if (!tempDir.mkdirs() && !tempDir.isDirectory) error("Не удалось создать папку модели")
                 ZipInputStream(archive.inputStream().buffered()).use { zip ->
                     while (true) {
                         val entry = zip.nextEntry ?: break
-                        val name = entry.name.substringAfter('/', "")
+                        val entryName = entry.name.replace('\\\\', '/')
+                        val name = entryName.substringAfter('/', "")
                         if (name.isNotBlank()) {
                             val out = File(tempDir, name)
-                            if (!out.canonicalPath.startsWith(tempDir.canonicalPath + File.separator)) error("Некорректный архив модели")
-                            if (entry.isDirectory) out.mkdirs() else {
+                            if (!out.canonicalPath.startsWith(tempDir.canonicalPath + File.separator)) {
+                                error("Некорректный путь в архиве модели")
+                            }
+                            if (entry.isDirectory) {
+                                if (!out.exists() && !out.mkdirs()) error("Не удалось распаковать модель")
+                            } else {
                                 out.parentFile?.mkdirs()
                                 FileOutputStream(out).use { zip.copyTo(it) }
                             }
@@ -338,22 +373,33 @@ private fun DialogApp() {
                         zip.closeEntry()
                     }
                 }
-                if (!File(tempDir, "am/final.mdl").exists()) error("Архив модели повреждён")
-                voskModelDir.deleteRecursively()
-                if (!tempDir.renameTo(voskModelDir)) error("Не удалось установить модель")
+                if (!File(tempDir, "am/final.mdl").isFile) error("В архиве не найдена русская акустическая модель")
+                val installed = File(context.filesDir, "vosk-model-ru")
+                installed.deleteRecursively()
+                if (!tempDir.renameTo(installed)) {
+                    // Some Android file systems do not support directory rename across mounts.
+                    tempDir.copyRecursively(installed, overwrite = true)
+                    tempDir.deleteRecursively()
+                }
+                if (!File(installed, "am/final.mdl").isFile) error("Не удалось установить файлы модели")
                 archive.delete()
                 recognitionHandler.post {
                     voskModelReady = true
                     voskDownloading = false
                     voskDownloadPercent = 100
-                    status = "Встроенная русская модель установлена. Можно нажать «Начать»."
+                    status = "Русская модель установлена. Теперь распознавание работает офлайн."
                 }
             } catch (e: Exception) {
                 archive.delete()
+                File(context.filesDir, "vosk-model-temp").deleteRecursively()
+                val reason = e.message ?: e.javaClass.simpleName
                 recognitionHandler.post {
                     voskDownloading = false
-                    status = "Не удалось загрузить модель: ${e.localizedMessage ?: "ошибка сети"}"
+                    voskDownloadPercent = 0
+                    status = "Ошибка загрузки модели: $reason"
                 }
+            } finally {
+                connection?.disconnect()
             }
         }.start()
     }
