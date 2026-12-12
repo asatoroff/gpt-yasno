@@ -1,1 +1,6 @@
-vosk==0.3.45\nsounddevice==0.5.1\nkeyboard==0.13.5\npystray==0.19.5\nPillow==11.0.0\npyinstaller==6.11.1\n
+vosk==0.3.45
+sounddevice==0.5.1
+keyboard==0.13.5
+pystray==0.19.5
+Pillow==11.0.0
+pyinstaller==6.11.1
