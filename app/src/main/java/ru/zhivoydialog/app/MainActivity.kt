@@ -7,6 +7,9 @@ import android.media.AudioManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.NoiseSuppressor
+import java.text.DateFormat
+import java.util.Date
 import android.content.pm.PackageManager
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
@@ -82,6 +85,10 @@ private fun DialogApp() {
     var autoScroll by remember { mutableStateOf(prefs.getBoolean("auto_scroll", true)) }
     var onlineMode by remember { mutableStateOf(prefs.getBoolean("online_mode", Build.VERSION.SDK_INT < Build.VERSION_CODES.S)) }
     var transcript by remember { mutableStateOf("") }
+    var replyDraft by remember { mutableStateOf("") }
+    var historyEntries by remember { mutableStateOf(prefs.getString("history_entries", "") ?: "") }
+    var showHistory by remember { mutableStateOf(false) }
+    var highContrast by remember { mutableStateOf(prefs.getBoolean("high_contrast", false)) }
     var partialText by remember { mutableStateOf("") }
     val recognitionHandler = remember { Handler(Looper.getMainLooper()) }
     var restartPending by remember { mutableStateOf(false) }
@@ -106,6 +113,18 @@ private fun DialogApp() {
         }
     }
     val scroll = rememberScrollState()
+
+    LaunchedEffect(historyEntries, highContrast) {
+        prefs.edit().putString("history_entries", historyEntries).putBoolean("high_contrast", highContrast).apply()
+    }
+
+    LaunchedEffect(transcript) {
+        val lastLine = transcript.lineSequence().lastOrNull()?.trim().orEmpty()
+        if (lastLine.isNotBlank() && !historyEntries.endsWith(lastLine)) {
+            val entry = DateFormat.getDateTimeInstance().format(Date()) + "\n" + lastLine
+            historyEntries = listOf(historyEntries, entry).filter { it.isNotBlank() }.takeLast(100).joinToString("\n\n──────────\n\n")
+        }
+    }
 
     LaunchedEffect(dark, fontSize, autoScroll, onlineMode) {
         prefs.edit()
@@ -297,6 +316,7 @@ private fun DialogApp() {
         Thread {
             var recorder: AudioRecord? = null
             var engine: OfflineRecognizer? = null
+            var noiseSuppressor: NoiseSuppressor? = null
             try {
                 val modelDir = "gigaam-v2"
                 val modelConfig = OfflineModelConfig(
@@ -329,6 +349,9 @@ private fun DialogApp() {
                 )
                 recorder = activeRecorder
                 if (activeRecorder.state != AudioRecord.STATE_INITIALIZED) error("Не удалось открыть микрофон")
+                if (NoiseSuppressor.isAvailable()) {
+                    noiseSuppressor = try { NoiseSuppressor.create(activeRecorder.audioSessionId)?.also { it.enabled = true } } catch (_: Exception) { null }
+                }
                 recognitionHandler.post {
                     audioRecord = activeRecorder
                     sherpaRecognizer = activeEngine
@@ -340,6 +363,9 @@ private fun DialogApp() {
                 val utterance = ArrayList<Float>(sampleRate * 8)
                 var speechDetected = false
                 var silenceSamples = 0
+                var calibrationFrames = 0
+                var ambientEnergy = 0.0
+                var speechThreshold = 0.009
                 fun decodeUtterance() {
                     if (utterance.size < sampleRate / 3) {
                         utterance.clear()
@@ -355,7 +381,7 @@ private fun DialogApp() {
                         if (recognized.isNotBlank()) {
                             recognitionHandler.post {
                                 if (listening) {
-                                    transcript = listOf(transcript, recognized)
+                                    transcript = listOf(transcript, formatSpeechText(recognized))
                                         .filter { it.isNotBlank() }
                                         .joinToString("\n")
                                     partialText = ""
@@ -382,7 +408,15 @@ private fun DialogApp() {
                         energy += value * value
                     }
                     val rms = sqrt(energy / count)
-                    if (rms > 0.009) {
+                    if (calibrationFrames < 15) {
+                        ambientEnergy += rms
+                        calibrationFrames++
+                        if (calibrationFrames == 15) {
+                            speechThreshold = maxOf(0.006, (ambientEnergy / calibrationFrames) * 2.8)
+                            recognitionHandler.post { if (listening) status = "Микрофон откалиброван · слушаю офлайн" }
+                        }
+                    }
+                    if (rms > speechThreshold) {
                         speechDetected = true
                         silenceSamples = 0
                         utterance.addAll(samples.toList())
@@ -409,6 +443,7 @@ private fun DialogApp() {
                 }
             } finally {
                 try { recorder?.stop() } catch (_: Exception) {}
+                try { noiseSuppressor?.release() } catch (_: Exception) {}
                 try { recorder?.release() } catch (_: Exception) {}
                 try { engine?.release() } catch (_: Exception) {}
                 recognitionHandler.post {
@@ -500,7 +535,7 @@ private fun DialogApp() {
             override fun onResults(results: Bundle?) {
                 val line = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
                 if (line.isNotBlank()) {
-                    transcript = listOf(transcript, line).filter { it.isNotBlank() }.joinToString("\n")
+                    transcript = listOf(transcript, formatSpeechText(line)).filter { it.isNotBlank() }.joinToString("\n")
                 }
                 partialText = ""
                 if (listening) {
@@ -533,7 +568,12 @@ private fun DialogApp() {
         if (autoScroll) scroll.animateScrollTo(scroll.maxValue)
     }
 
-    val scheme = if (dark) darkColorScheme(
+    val scheme = if (highContrast) darkColorScheme(
+        primary = Color(0xFFFFFF00), secondary = Color(0xFFFFFF00),
+        background = Color.Black, surface = Color(0xFF101010),
+        onBackground = Color.White, onSurface = Color.White,
+        onSurfaceVariant = Color(0xFFE0E0E0)
+    ) else if (dark) darkColorScheme(
         primary = Color(0xFF9CCBFF),
         secondary = Color(0xFFB7C9E2),
         background = Color(0xFF101820),
@@ -560,7 +600,8 @@ private fun DialogApp() {
                             Text("Общение без барьеров", fontSize = 14.sp,
                                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
                         }
-                        IconButton(onClick = { tab = if (tab == 0) 1 else 0 }) {
+                        TextButton(onClick = { showHistory = !showHistory }) { Text(if (showHistory) "Диалог" else "История") }
+                        IconButton(onClick = { showHistory = false; tab = if (tab == 0) 1 else 0 }) {
                             Icon(Icons.Default.Settings, contentDescription = "Настройки")
                         }
                     }
@@ -574,7 +615,16 @@ private fun DialogApp() {
                     }
                 }
 
-                if (tab == 0 || fullScreen) {
+                if (showHistory && !fullScreen) {
+                    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("История разговоров", fontSize = 21.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { historyEntries = "" }) { Text("Очистить") }
+                        }
+                        if (historyEntries.isBlank()) Text("Здесь появятся распознанные фразы.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        else Text(historyEntries, fontSize = 16.sp, lineHeight = 24.sp, color = MaterialTheme.colorScheme.onSurface)
+                    }
+                } else if (tab == 0 || fullScreen) {
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         if (!fullScreen) {
                             Surface(color = if (listening) Color(0xFFDCF5E5) else MaterialTheme.colorScheme.surfaceVariant,
@@ -632,6 +682,19 @@ private fun DialogApp() {
                     if (!fullScreen) {
                         val textToCopy = listOf(transcript, partialText).filter { it.isNotBlank() }.joinToString(" ")
                         Text(status, fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
+                        OutlinedTextField(
+                            value = replyDraft, onValueChange = { replyDraft = it },
+                            modifier = Modifier.fillMaxWidth(), label = { Text("Ответ собеседнику") },
+                            placeholder = { Text("Введите ответ текстом") }, minLines = 1, maxLines = 3,
+                            trailingIcon = {
+                                TextButton(onClick = {
+                                    if (replyDraft.isNotBlank()) {
+                                        transcript = listOf(transcript, "ОТВЕТ: " + formatSpeechText(replyDraft)).filter { it.isNotBlank() }.joinToString("\n")
+                                        replyDraft = ""; status = "Текстовый ответ добавлен в диалог"
+                                    }
+                                }) { Text("Добавить") }
+                            }
+                        )
                         Column(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(9.dp)
@@ -711,6 +774,14 @@ private fun DialogApp() {
                     ) {
                         SettingsCard(title = "Внешний вид", subtitle = "Настройте отображение под себя") {
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Высокая контрастность", fontWeight = FontWeight.Medium)
+                                    Text("Чёрный фон и яркий текст для лучшей читаемости", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Switch(checked = highContrast, onCheckedChange = { highContrast = it })
+                            }
+                            HorizontalDivider()
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Default.Brightness4, contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary)
                                 Spacer(Modifier.width(12.dp))
@@ -770,6 +841,8 @@ private fun DialogApp() {
                         }
 
                         SettingsCard(title = "Распознавание речи", subtitle = "GigaAM v2 · встроенная офлайн-модель") {
+                            Text("Шумоподавление включается автоматически, если его поддерживает телефон. При запуске выполняется калибровка уровня фонового шума.", fontSize = 13.sp, lineHeight = 19.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            HorizontalDivider()
                             Text("Русская модель GigaAM v2 уже включена в APK", fontWeight = FontWeight.SemiBold)
                             Text(
                                 if (gigaAmModelReady) "Модель доступна. Офлайн-распознавание работает без интернета и Google Speech Services."
@@ -796,6 +869,14 @@ private fun DialogApp() {
             }
         }
     }
+}
+
+private fun formatSpeechText(value: String): String {
+    var text = value.trim().replace(Regex("\\s+"), " ")
+    if (text.isEmpty()) return text
+    text = text.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+    if (text.last() !in ".!?…") text += "."
+    return text
 }
 
 @Composable
