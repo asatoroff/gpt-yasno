@@ -1,0 +1,40 @@
+name: Build Alex for Windows 11
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ alex-windows ]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: 'x64'
+      - name: Install dependencies
+        working-directory: Alex-Windows11
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Build executable
+        working-directory: Alex-Windows11
+        run: |
+          pyinstaller --noconfirm --clean --windowed --onedir --name Alex --collect-all vosk --collect-all sounddevice --collect-all pystray --collect-all PIL main.py
+      - name: Package application
+        shell: pwsh
+        working-directory: Alex-Windows11
+        run: |
+          if (Test-Path models) { Copy-Item models dist/Alex/models -Recurse -Force }
+          Compress-Archive -Path dist/Alex -DestinationPath ../Alex-Windows11.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Alex-Windows11
+          path: Alex-Windows11.zip
+          if-no-files-found: error
+          retention-days: 30
