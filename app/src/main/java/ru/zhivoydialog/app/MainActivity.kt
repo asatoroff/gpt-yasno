@@ -60,6 +60,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
@@ -89,7 +90,7 @@ private fun DialogApp() {
     var startAfterPermission by remember { mutableStateOf(false) }
     var fontSize by remember { mutableFloatStateOf(prefs.getFloat("font_size", 32f).coerceIn(20f, 56f)) }
     var autoScroll by remember { mutableStateOf(prefs.getBoolean("auto_scroll", true)) }
-    var onlineMode by remember { mutableStateOf(prefs.getBoolean("online_mode", Build.VERSION.SDK_INT < Build.VERSION_CODES.S)) }
+    var onlineMode by remember { mutableStateOf(prefs.getBoolean("online_mode", false)) }
     var transcript by remember { mutableStateOf("") }
     var vocabulary by remember { mutableStateOf(prefs.getString("custom_vocabulary", "") ?: "") }
     var replyDraft by remember { mutableStateOf("") }
@@ -105,7 +106,7 @@ private fun DialogApp() {
     var downloadProgress by remember { mutableStateOf<Int?>(null) }
     var downloadInProgress by remember { mutableStateOf(false) }
     var downloadMessage by remember { mutableStateOf("") }
-    var gigaAmModelReady by remember { mutableStateOf(context.assets.list("gigaam-v2")?.contains("tokens.txt") == true) }
+    var gigaAmModelReady by remember { mutableStateOf(context.assets.list("gigaam-v3")?.contains("tokens.txt") == true) }
     var sherpaRecognizer by remember { mutableStateOf<OfflineRecognizer?>(null) }
     var audioRecord by remember { mutableStateOf<AudioRecord?>(null) }
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
@@ -317,7 +318,7 @@ private fun DialogApp() {
 
     fun startGigaAm() {
         if (!gigaAmModelReady) {
-            status = "В APK не найдена модель GigaAM v2. Переустановите приложение."
+            status = "В APK не найдена модель GigaAM v3. Переустановите приложение."
             return
         }
         listening = true
@@ -329,7 +330,7 @@ private fun DialogApp() {
             var engine: OfflineRecognizer? = null
             var noiseSuppressor: NoiseSuppressor? = null
             try {
-                val modelDir = "gigaam-v2"
+                val modelDir = "gigaam-v3"
                 val modelConfig = OfflineModelConfig(
                     transducer = OfflineTransducerModelConfig(
                         encoder = "$modelDir/encoder.int8.onnx",
@@ -343,7 +344,10 @@ private fun DialogApp() {
                 )
                 val activeEngine = OfflineRecognizer(
                     assetManager = context.assets,
-                    config = OfflineRecognizerConfig(modelConfig = modelConfig)
+                    config = OfflineRecognizerConfig(
+                        featConfig = FeatureConfig(sampleRate = 16000, featureDim = 64),
+                        modelConfig = modelConfig
+                    )
                 )
                 engine = activeEngine
                 val sampleRate = 16000
@@ -737,7 +741,9 @@ private fun DialogApp() {
                             }
                         }
                         Spacer(Modifier.weight(1f))
-                        Icon(if (paused) Icons.Default.Stop else Icons.Default.Mic, contentDescription = if (paused) "Микрофон на паузе" else "Микрофон активен", tint = if (paused) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+                        if (!fullScreen) {
+                            Icon(if (paused) Icons.Default.Stop else Icons.Default.Mic, contentDescription = if (paused) "Микрофон на паузе" else "Микрофон активен", tint = if (paused) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+                        }
                         IconButton(onClick = { fullScreen = !fullScreen }) {
                             Icon(if (fullScreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
                                 contentDescription = if (fullScreen) "Выйти из полного экрана" else "Полный экран")
@@ -953,13 +959,13 @@ private fun DialogApp() {
                             }
                         }
 
-                        SettingsCard(title = "Распознавание речи", subtitle = "GigaAM v2 · встроенная офлайн-модель") {
+                        SettingsCard(title = "Распознавание речи", subtitle = "GigaAM v3 E2E RNNT · встроенная офлайн-модель с пунктуацией") {
                             Text("Шумоподавление включается автоматически, если его поддерживает телефон. При запуске выполняется калибровка уровня фонового шума.", fontSize = 13.sp, lineHeight = 19.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             HorizontalDivider()
-                            Text("Русская модель GigaAM v2 уже включена в APK", fontWeight = FontWeight.SemiBold)
+                            Text("Русская модель GigaAM v3 E2E RNNT уже включена в APK", fontWeight = FontWeight.SemiBold)
                             Text(
                                 if (gigaAmModelReady) "Модель доступна. Офлайн-распознавание работает без интернета и Google Speech Services."
-                                else "Файлы GigaAM v2 не найдены в установочном пакете. Переустановите APK.",
+                                else "Файлы GigaAM v3 не найдены в установочном пакете. Переустановите APK.",
                                 fontSize = 13.sp, lineHeight = 19.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {
