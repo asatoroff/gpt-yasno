@@ -13,7 +13,7 @@ android {
     compileSdk = 35
     defaultConfig {
         applicationId = "ru.zhivoydialog.app"
-        minSdk = 26
+        minSdk = 30
         targetSdk = 35
         versionCode = 3
         versionName = "1.2"
@@ -38,19 +38,19 @@ dependencies {
 }
 
 
-// Download and package the independent Russian GigaAM v2 model for sherpa-onnx.
+// Download and package the independent Russian GigaAM v3 E2E RNNT model with punctuation for sherpa-onnx.
 // Model files are added to the APK by the CI build; the installed app never downloads them.
 val prepareGigaAmRussianModel by tasks.registering {
-    val assetsDir = layout.projectDirectory.dir("src/main/assets/gigaam-v2")
+    val assetsDir = layout.projectDirectory.dir("src/main/assets/gigaam-v3")
     outputs.dir(assetsDir)
     doLast {
         val modelRoot = assetsDir.asFile
         val required = listOf("encoder.int8.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt")
         if (!required.all { modelRoot.resolve(it).isFile }) {
-            val archive = layout.buildDirectory.file("downloads/sherpa-onnx-giga-am-v2-russian.tar.bz2").get().asFile
+            val archive = layout.buildDirectory.file("downloads/sherpa-onnx-giga-am-v3-e2e-rnnt-punct-russian.tar.bz2").get().asFile
             archive.parentFile.mkdirs()
             if (!archive.isFile) {
-                val connection = (URL("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-transducer-giga-am-v2-russian-2025-04-19.tar.bz2")
+                val connection = (URL("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16.tar.bz2")
                     .openConnection() as HttpURLConnection).apply {
                         connectTimeout = 60000
                         readTimeout = 300000
@@ -59,7 +59,7 @@ val prepareGigaAmRussianModel by tasks.registering {
                 connection.getInputStream().use { input -> archive.outputStream().buffered().use { input.copyTo(it) } }
                 connection.disconnect()
             }
-            val temp = layout.buildDirectory.dir("tmp/gigaam-v2").get().asFile
+            val temp = layout.buildDirectory.dir("tmp/gigaam-v3").get().asFile
             temp.deleteRecursively()
             temp.mkdirs()
             val process = ProcessBuilder("tar", "-xjf", archive.absolutePath, "-C", temp.absolutePath)
@@ -67,14 +67,14 @@ val prepareGigaAmRussianModel by tasks.registering {
             val output = process.inputStream.bufferedReader().readText()
             val exitCode = process.waitFor()
             if (exitCode != 0) throw GradleException("Cannot extract GigaAM model archive: $output")
-            val extracted = temp.resolve("sherpa-onnx-nemo-transducer-giga-am-v2-russian-2025-04-19")
+            val extracted = temp.resolve("sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16")
             if (!required.all { extracted.resolve(it).isFile }) throw GradleException("GigaAM model archive is incomplete")
             modelRoot.deleteRecursively()
             modelRoot.mkdirs()
             required.forEach { extracted.resolve(it).copyTo(modelRoot.resolve(it), overwrite = true) }
         }
         if (!required.all { modelRoot.resolve(it).isFile }) throw GradleException("GigaAM model was not packaged")
-        println("Bundled GigaAM v2 Russian model: " + modelRoot.walkTopDown().filter { it.isFile }.sumOf { it.length() } + " bytes")
+        println("Bundled GigaAM v3 E2E RNNT Russian model: " + modelRoot.walkTopDown().filter { it.isFile }.sumOf { it.length() } + " bytes")
     }
 }
 tasks.named("preBuild").configure { dependsOn(prepareGigaAmRussianModel) }
