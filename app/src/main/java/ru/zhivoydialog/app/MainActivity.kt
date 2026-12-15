@@ -535,8 +535,9 @@ private fun DialogApp() {
                 }
             }
             override fun onResults(results: Bundle?) {
+                if (!listening) return
                 val line = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
-                if (line.isNotBlank()) {
+                if (listening && line.isNotBlank()) {
                     transcript = listOf(transcript, formatSpeechText(line)).filter { it.isNotBlank() }.joinToString("\n")
                 }
                 partialText = ""
@@ -546,8 +547,9 @@ private fun DialogApp() {
                 }
             }
             override fun onPartialResults(partialResults: Bundle?) {
+                if (!listening) return
                 val line = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
-                if (line.isNotBlank()) {
+                if (listening && line.isNotBlank()) {
                     partialText = line
                     status = "Распознаю: $line"
                 }
