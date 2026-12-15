@@ -92,8 +92,6 @@ private fun DialogApp() {
     var onlineMode by remember { mutableStateOf(prefs.getBoolean("online_mode", Build.VERSION.SDK_INT < Build.VERSION_CODES.S)) }
     var transcript by remember { mutableStateOf("") }
     var vocabulary by remember { mutableStateOf(prefs.getString("custom_vocabulary", "") ?: "") }
-    var speakerNumber by remember { mutableIntStateOf(1) }
-    var labelSpeakers by remember { mutableStateOf(prefs.getBoolean("label_speakers", true)) }
     var replyDraft by remember { mutableStateOf("") }
     var historyEntries by remember { mutableStateOf(prefs.getString("history_entries", "") ?: "") }
     var showHistory by remember { mutableStateOf(false) }
@@ -135,8 +133,8 @@ private fun DialogApp() {
         }
     }
 
-    LaunchedEffect(vocabulary, labelSpeakers) {
-        prefs.edit().putString("custom_vocabulary", vocabulary).putBoolean("label_speakers", labelSpeakers).apply()
+    LaunchedEffect(vocabulary) {
+        prefs.edit().putString("custom_vocabulary", vocabulary).apply()
     }
 
     LaunchedEffect(dark, fontSize, autoScroll, onlineMode) {
@@ -395,8 +393,7 @@ private fun DialogApp() {
                             recognitionHandler.post {
                                 if (listening) {
                                     val corrected = applyVocabulary(recognized, vocabulary)
-                                    val speaker = if (labelSpeakers) "Говорящий $speakerNumber: " else ""
-                                    transcript = listOf(transcript, speaker + formatSpeechText(corrected))
+                                    transcript = listOf(transcript, formatSpeechText(corrected))
                                         .filter { it.isNotBlank() }
                                         .joinToString("\n")
                                     partialText = ""
@@ -555,8 +552,7 @@ private fun DialogApp() {
                 val line = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
                 if (listening && line.isNotBlank()) {
                     val corrected = applyVocabulary(line, vocabulary)
-                    val speaker = if (labelSpeakers) "Говорящий $speakerNumber: " else ""
-                    transcript = listOf(transcript, speaker + formatSpeechText(corrected)).filter { it.isNotBlank() }.joinToString("\n")
+                    transcript = listOf(transcript, formatSpeechText(corrected)).filter { it.isNotBlank() }.joinToString("\n")
                 }
                 partialText = ""
                 if (listening) {
@@ -741,7 +737,7 @@ private fun DialogApp() {
                             }
                         }
                         Spacer(Modifier.weight(1f))
-                        if (labelSpeakers) OutlinedButton(onClick = { speakerNumber = if (speakerNumber == 1) 2 else 1 }) { Text("Говорящий $speakerNumber") }
+                        Icon(if (paused) Icons.Default.Stop else Icons.Default.Mic, contentDescription = if (paused) "Микрофон на паузе" else "Микрофон активен", tint = if (paused) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
                         OutlinedButton(onClick = {
                             val currentlyLandscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
                             activity?.requestedOrientation = if (currentlyLandscape) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
@@ -967,14 +963,6 @@ private fun DialogApp() {
                                 Switch(checked = onlineMode, onCheckedChange = { onlineMode = it })
                             }
                             HorizontalDivider()
-                            HorizontalDivider()
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text("Метки говорящих", fontWeight = FontWeight.Medium)
-                                    Text("Переключайте участника кнопкой на главном экране", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Switch(checked = labelSpeakers, onCheckedChange = { labelSpeakers = it })
-                            }
                             HorizontalDivider()
                             Text("Словарь пользователя", fontWeight = FontWeight.SemiBold)
                             Text("Одна строка — одна замена: как распознано = как правильно.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
