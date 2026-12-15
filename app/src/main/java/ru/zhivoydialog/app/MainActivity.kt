@@ -738,10 +738,6 @@ private fun DialogApp() {
                         }
                         Spacer(Modifier.weight(1f))
                         Icon(if (paused) Icons.Default.Stop else Icons.Default.Mic, contentDescription = if (paused) "Микрофон на паузе" else "Микрофон активен", tint = if (paused) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
-                        OutlinedButton(onClick = {
-                            val currentlyLandscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-                            activity?.requestedOrientation = if (currentlyLandscape) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-                        }) { Text("Поворот") }
                         IconButton(onClick = { fullScreen = !fullScreen }) {
                             Icon(if (fullScreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
                                 contentDescription = if (fullScreen) "Выйти из полного экрана" else "Полный экран")
@@ -942,6 +938,18 @@ private fun DialogApp() {
                                 OutlinedButton(onClick = { tab = 0; fullScreen = true }) {
                                     Icon(Icons.Default.Fullscreen, contentDescription = null)
                                 }
+                            }
+                            HorizontalDivider()
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Ориентация экрана", fontWeight = FontWeight.Medium)
+                                    Text("Переключить книжную и альбомную ориентацию",
+                                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                OutlinedButton(onClick = {
+                                    val currentlyLandscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                                    activity?.requestedOrientation = if (currentlyLandscape) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                                }) { Text("Повернуть") }
                             }
                         }
 
