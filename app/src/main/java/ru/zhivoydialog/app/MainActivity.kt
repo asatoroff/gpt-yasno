@@ -690,6 +690,47 @@ private fun DialogApp() {
                     .padding(top = if (fullScreen) 0.dp else 14.dp, bottom = if (fullScreen) 0.dp else 14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                if (fullScreen) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (listening) "МИКРОФОН ВКЛЮЧЁН" else if (paused) "ПАУЗА" else "ЖИВОЙ ДИАЛОГ",
+                            color = MaterialTheme.colorScheme.onBackground,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = {
+                                if (listening) {
+                                    listening = false
+                                    paused = true
+                                    userPaused = true
+                                    restartPending = false
+                                    recognitionHandler.removeCallbacksAndMessages(null)
+                                    restoreSystemSounds()
+                                    partialText = ""
+                                    recognizer?.cancel()
+                                    recognizer?.destroy()
+                                    recognizer = null
+                                    try { audioRecord?.stop() } catch (_: Exception) {}
+                                    audioRecord = null
+                                    sherpaRecognizer = null
+                                    status = "Пауза · микрофон отключён"
+                                } else {
+                                    paused = false
+                                    userPaused = false
+                                    start()
+                                }
+                            }
+                        ) { Text(if (listening) "Пауза" else "Продолжить") }
+                        IconButton(onClick = { fullScreen = false; tab = 1; showHistory = false }) {
+                            Icon(Icons.Default.Settings, contentDescription = "Настройки")
+                        }
+                    }
+                }
                 if (!fullScreen) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
