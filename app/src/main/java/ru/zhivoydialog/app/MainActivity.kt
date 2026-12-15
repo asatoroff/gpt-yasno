@@ -91,6 +91,9 @@ private fun DialogApp() {
     var autoScroll by remember { mutableStateOf(prefs.getBoolean("auto_scroll", true)) }
     var onlineMode by remember { mutableStateOf(prefs.getBoolean("online_mode", Build.VERSION.SDK_INT < Build.VERSION_CODES.S)) }
     var transcript by remember { mutableStateOf("") }
+    var vocabulary by remember { mutableStateOf(prefs.getString("custom_vocabulary", "") ?: "") }
+    var speakerNumber by remember { mutableIntStateOf(1) }
+    var labelSpeakers by remember { mutableStateOf(prefs.getBoolean("label_speakers", true)) }
     var replyDraft by remember { mutableStateOf("") }
     var historyEntries by remember { mutableStateOf(prefs.getString("history_entries", "") ?: "") }
     var showHistory by remember { mutableStateOf(false) }
@@ -130,6 +133,10 @@ private fun DialogApp() {
             val entry = DateFormat.getDateTimeInstance().format(Date()) + "\n" + lastLine
             historyEntries = listOf(historyEntries, entry).filter { it.isNotBlank() }.takeLast(100).joinToString("\n\n──────────\n\n")
         }
+    }
+
+    LaunchedEffect(vocabulary, labelSpeakers) {
+        prefs.edit().putString("custom_vocabulary", vocabulary).putBoolean("label_speakers", labelSpeakers).apply()
     }
 
     LaunchedEffect(dark, fontSize, autoScroll, onlineMode) {
@@ -387,7 +394,9 @@ private fun DialogApp() {
                         if (recognized.isNotBlank()) {
                             recognitionHandler.post {
                                 if (listening) {
-                                    transcript = listOf(transcript, formatSpeechText(recognized))
+                                    val corrected = applyVocabulary(recognized, vocabulary)
+                                    val speaker = if (labelSpeakers) "Говорящий $speakerNumber: " else ""
+                                    transcript = listOf(transcript, speaker + formatSpeechText(corrected))
                                         .filter { it.isNotBlank() }
                                         .joinToString("\n")
                                     partialText = ""
@@ -435,8 +444,11 @@ private fun DialogApp() {
                     } else if (speechDetected) {
                         utterance.addAll(samples.toList())
                         silenceSamples += count
+                    } else if (calibrationFrames >= 15) {
+                        // Плавно подстраиваем порог под меняющийся фоновый шум.
+                        speechThreshold = maxOf(0.006, speechThreshold * 0.995 + rms * 2.8 * 0.005)
                     }
-                    if (speechDetected && (silenceSamples >= sampleRate * 0.7 || utterance.size >= sampleRate * 12)) {
+                    if (speechDetected && (silenceSamples >= sampleRate * 0.9 || utterance.size >= sampleRate * 12)) {
                         decodeUtterance()
                     }
                 }
@@ -542,7 +554,9 @@ private fun DialogApp() {
                 if (!listening) return
                 val line = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
                 if (listening && line.isNotBlank()) {
-                    transcript = listOf(transcript, formatSpeechText(line)).filter { it.isNotBlank() }.joinToString("\n")
+                    val corrected = applyVocabulary(line, vocabulary)
+                    val speaker = if (labelSpeakers) "Говорящий $speakerNumber: " else ""
+                    transcript = listOf(transcript, speaker + formatSpeechText(corrected)).filter { it.isNotBlank() }.joinToString("\n")
                 }
                 partialText = ""
                 if (listening) {
@@ -727,6 +741,7 @@ private fun DialogApp() {
                             }
                         }
                         Spacer(Modifier.weight(1f))
+                        if (labelSpeakers) OutlinedButton(onClick = { speakerNumber = if (speakerNumber == 1) 2 else 1 }) { Text("Говорящий $speakerNumber") }
                         OutlinedButton(onClick = {
                             val currentlyLandscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
                             activity?.requestedOrientation = if (currentlyLandscape) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
@@ -952,11 +967,19 @@ private fun DialogApp() {
                                 Switch(checked = onlineMode, onCheckedChange = { onlineMode = it })
                             }
                             HorizontalDivider()
-                            Text(
-                                "Выделение только одного выбранного голоса среди нескольких говорящих пока не поддерживается надёжно и требует отдельной технологии разделения голосов.",
-                                fontSize = 13.sp, lineHeight = 19.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            HorizontalDivider()
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Метки говорящих", fontWeight = FontWeight.Medium)
+                                    Text("Переключайте участника кнопкой на главном экране", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Switch(checked = labelSpeakers, onCheckedChange = { labelSpeakers = it })
+                            }
+                            HorizontalDivider()
+                            Text("Словарь пользователя", fontWeight = FontWeight.SemiBold)
+                            Text("Одна строка — одна замена: как распознано = как правильно.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            OutlinedTextField(value = vocabulary, onValueChange = { vocabulary = it }, modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 7, label = { Text("Пользовательские слова и имена") }, placeholder = { Text("асатороф = Асаторов\\nгига ам = GigaAM") })
+                            Text("Фильтрация фонового шума: системный NoiseSuppressor (если доступен) и адаптивный порог тишины. Автоматически отличать людей друг от друга по одному микрофону нельзя гарантировать без отдельной модели разделения говорящих.", fontSize = 13.sp, lineHeight = 19.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -965,11 +988,29 @@ private fun DialogApp() {
     }
 }
 
+private fun applyVocabulary(value: String, dictionary: String): String {
+    var result = value
+    dictionary.lineSequence().forEach { raw ->
+        val parts = raw.split("=", limit = 2)
+        if (parts.size == 2 && parts[0].trim().isNotEmpty() && parts[1].trim().isNotEmpty()) {
+            val source = Regex.escape(parts[0].trim())
+            result = result.replace(Regex("(?i)(?<![\\\\p{L}\\\\p{N}])$source(?![\\\\p{L}\\\\p{N}])"), parts[1].trim())
+        }
+    }
+    return result
+}
+
 private fun formatSpeechText(value: String): String {
     var text = value.trim().replace(Regex("\\s+"), " ")
     if (text.isEmpty()) return text
+    text = text.replace(Regex("\\s+([,.!?])"), "$1")
+    text = text.replace(Regex("(?i)\\s+(но|однако|а)\\s+"), ", $1 ")
     text = text.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
-    if (text.last() !in ".!?…") text += "."
+    if (text.last() !in ".!?…") {
+        val lastWord = text.lowercase().trimEnd('.', ',', '!', '?').split(" ").lastOrNull()
+        val questionWords = setOf("кто", "что", "где", "куда", "откуда", "когда", "почему", "зачем", "как", "сколько", "какой", "какая", "какие", "ли")
+        text += if (lastWord in questionWords) "?" else "."
+    }
     return text
 }
 
