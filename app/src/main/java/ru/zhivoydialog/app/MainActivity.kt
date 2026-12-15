@@ -42,6 +42,8 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.TextFields
@@ -658,17 +660,17 @@ private fun DialogApp() {
             ) {
                 if (fullScreen) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.End
                     ) {
-                        Text(
-                            if (listening) "МИКРОФОН ВКЛЮЧЁН" else if (paused) "ПАУЗА" else "ЖИВОЙ ДИАЛОГ",
-                            color = MaterialTheme.colorScheme.onBackground,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f)
+                        Icon(
+                            Icons.Default.Mic,
+                            contentDescription = if (listening) "Микрофон включён" else if (paused) "Микрофон на паузе" else "Микрофон выключен",
+                            tint = if (listening) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(24.dp)
                         )
-                        Button(
+                        IconButton(
                             onClick = {
                                 if (listening) {
                                     listening = false
@@ -691,7 +693,15 @@ private fun DialogApp() {
                                     start()
                                 }
                             }
-                        ) { Text(if (listening) "Пауза" else "Продолжить") }
+                        ) {
+                            Icon(
+                                if (listening) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = if (listening) "Пауза" else "Продолжить"
+                            )
+                        }
+                        IconButton(onClick = { fullScreen = false }) {
+                            Icon(Icons.Default.FullscreenExit, contentDescription = "Выйти из полного экрана")
+                        }
                         IconButton(onClick = { fullScreen = false; tab = 1; showHistory = false }) {
                             Icon(Icons.Default.Settings, contentDescription = "Настройки")
                         }
@@ -730,8 +740,8 @@ private fun DialogApp() {
                         else Text(historyEntries, fontSize = 16.sp, lineHeight = 24.sp, color = MaterialTheme.colorScheme.onSurface)
                     }
                 } else if (tab == 0 || fullScreen) {
-                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        if (!fullScreen) {
+                    if (!fullScreen) {
+                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Surface(color = if (listening) Color(0xFFDCF5E5) else MaterialTheme.colorScheme.surfaceVariant,
                                 shape = RoundedCornerShape(50)) {
                                 Text(if (listening) "●  Микрофон включён" else "●  Готов к работе",
@@ -739,14 +749,10 @@ private fun DialogApp() {
                                     color = if (listening) Color(0xFF176B3A) else MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontSize = 12.sp, fontWeight = FontWeight.Medium)
                             }
-                        }
-                        Spacer(Modifier.weight(1f))
-                        if (!fullScreen) {
-                            Icon(if (paused) Icons.Default.Stop else Icons.Default.Mic, contentDescription = if (paused) "Микрофон на паузе" else "Микрофон активен", tint = if (paused) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
-                        }
-                        IconButton(onClick = { fullScreen = !fullScreen }) {
-                            Icon(if (fullScreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                                contentDescription = if (fullScreen) "Выйти из полного экрана" else "Полный экран")
+                            Spacer(Modifier.weight(1f))
+                            IconButton(onClick = { fullScreen = true }) {
+                                Icon(Icons.Default.Fullscreen, contentDescription = "Полный экран")
+                            }
                         }
                     }
 
