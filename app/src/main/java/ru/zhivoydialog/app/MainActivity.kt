@@ -27,6 +27,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -564,6 +566,44 @@ private fun DialogApp() {
         }
     }
 
+    // Stop capturing audio as soon as the Activity leaves the foreground.
+    // If the user was actively listening, resume only after the app returns to foreground.
+    var resumeAfterBackground by remember { mutableStateOf(false) }
+    DisposableEffect(activity) {
+        val owner = activity
+        if (owner == null) {
+            onDispose { }
+        } else {
+            val observer = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_STOP -> {
+                        if (listening) {
+                            resumeAfterBackground = true
+                            stop()
+                            status = "Распознавание приостановлено · приложение свёрнуто"
+                        }
+                    }
+                    Lifecycle.Event.ON_START -> {
+                        if (resumeAfterBackground) {
+                            resumeAfterBackground = false
+                            if (ContextCompat.checkSelfPermission(
+                                    context, Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                            ) {
+                                start()
+                            } else {
+                                status = "Для продолжения разрешите доступ к микрофону"
+                            }
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+            owner.lifecycle.addObserver(observer)
+            onDispose { owner.lifecycle.removeObserver(observer) }
+        }
+    }
+
     LaunchedEffect(transcript, partialText, autoScroll) {
         if (autoScroll) scroll.animateScrollTo(scroll.maxValue)
     }
@@ -898,10 +938,3 @@ private fun SettingsCard(
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface)
-                Text(subtitle, fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            content()
-        }
-    }
-}
