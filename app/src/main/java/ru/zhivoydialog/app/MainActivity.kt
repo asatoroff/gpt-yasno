@@ -574,51 +574,8 @@ private fun DialogApp() {
         }
     }
 
-    // Stop capturing audio as soon as the Activity leaves the foreground.
-    // If the user was actively listening, resume only after the app returns to foreground.
-    var resumeAfterBackground by remember { mutableStateOf(false) }
-    DisposableEffect(activity) {
-        val owner = activity
-        if (owner == null) {
-            onDispose { }
-        } else {
-            val observer = LifecycleEventObserver { _, event ->
-                when (event) {
-                    Lifecycle.Event.ON_STOP -> {
-                        if (listening) {
-                            resumeAfterBackground = true
-                            stop()
-                            status = "Распознавание приостановлено · приложение свёрнуто"
-                        }
-                    }
-                    Lifecycle.Event.ON_START -> {
-                        if (resumeAfterBackground) {
-                            resumeAfterBackground = false
-                            if (ContextCompat.checkSelfPermission(
-                                    context, Manifest.permission.RECORD_AUDIO
-                                ) == PackageManager.PERMISSION_GRANTED
-                            ) {
-                                start()
-                            } else {
-                                status = "Для продолжения разрешите доступ к микрофону"
-                            }
-                        }
-                    }
-                    else -> Unit
-                }
-            }
-            owner.lifecycle.addObserver(observer)
-            onDispose { owner.lifecycle.removeObserver(observer) }
-        }
-    }
-
-    LaunchedEffect(startAfterPermission) {
-        if (startAfterPermission) {
-            startAfterPermission = false
-            start()
-        }
-    }
-
+    // Stop microphone capture whenever the app leaves the foreground.
+    // Resume automatically on return only if the user did not press Pause.
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -626,18 +583,8 @@ private fun DialogApp() {
                 Lifecycle.Event.ON_STOP -> {
                     if (listening) {
                         backgrounded = true
-                        listening = false
-                        restartPending = false
-                        recognitionHandler.removeCallbacksAndMessages(null)
-                        restoreSystemSounds()
-                        recognizer?.cancel()
-                        recognizer?.destroy()
-                        recognizer = null
-                        try { audioRecord?.stop() } catch (_: Exception) {}
-                        audioRecord = null
-                        sherpaRecognizer = null
-                        partialText = ""
-                        status = "Распознавание приостановлено: приложение свёрнуто"
+                        stop()
+                        status = "Распознавание приостановлено · приложение свёрнуто"
                     }
                 }
                 Lifecycle.Event.ON_START -> {
@@ -651,6 +598,13 @@ private fun DialogApp() {
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(startAfterPermission) {
+        if (startAfterPermission) {
+            startAfterPermission = false
+            start()
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -801,10 +755,10 @@ private fun DialogApp() {
                                     Icon(Icons.Default.TextFields, contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
                                         modifier = Modifier.size(46.dp))
-                                    Text("Здесь появится речь собеседника",
+                                    Text("Слушаю собеседника…",
                                         fontSize = 19.sp, fontWeight = FontWeight.SemiBold,
                                         textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurface)
-                                    Text("Нажмите «Начать», и приложение преобразует речь в текст",
+                                    Text("Распознанная речь автоматически появится здесь",
                                         fontSize = 14.sp, textAlign = TextAlign.Center,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
