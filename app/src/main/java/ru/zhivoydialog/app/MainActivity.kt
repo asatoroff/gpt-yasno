@@ -23,6 +23,9 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -78,11 +81,14 @@ private fun DialogApp() {
     val clipboardManager = LocalClipboardManager.current
     val activity = context as? ComponentActivity
     val prefs = remember { context.getSharedPreferences("dialog_settings", 0) }
-    var dark by remember { mutableStateOf(prefs.getBoolean("dark_theme", false)) }
+    var dark by remember { mutableStateOf(prefs.getBoolean("dark_theme", true)) }
     var tab by remember { mutableIntStateOf(0) }
     var listening by remember { mutableStateOf(false) }
     var paused by remember { mutableStateOf(false) }
-    var fullScreen by remember { mutableStateOf(false) }
+    var fullScreen by remember { mutableStateOf(true) }
+    var backgrounded by remember { mutableStateOf(false) }
+    var userPaused by remember { mutableStateOf(false) }
+    var startAfterPermission by remember { mutableStateOf(false) }
     var fontSize by remember { mutableFloatStateOf(prefs.getFloat("font_size", 32f).coerceIn(20f, 56f)) }
     var autoScroll by remember { mutableStateOf(prefs.getBoolean("auto_scroll", true)) }
     var onlineMode by remember { mutableStateOf(prefs.getBoolean("online_mode", Build.VERSION.SDK_INT < Build.VERSION_CODES.S)) }
@@ -171,7 +177,7 @@ private fun DialogApp() {
     BackHandler(enabled = fullScreen) { fullScreen = false }
 
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) status = "Доступ к микрофону получен. Нажмите «Начать»."
+        if (granted) startAfterPermission = true
         else status = "Для распознавания речи нужен доступ к микрофону."
     }
 
@@ -606,6 +612,54 @@ private fun DialogApp() {
         }
     }
 
+    LaunchedEffect(startAfterPermission) {
+        if (startAfterPermission) {
+            startAfterPermission = false
+            start()
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    if (listening) {
+                        backgrounded = true
+                        listening = false
+                        restartPending = false
+                        recognitionHandler.removeCallbacksAndMessages(null)
+                        restoreSystemSounds()
+                        recognizer?.cancel()
+                        recognizer?.destroy()
+                        recognizer = null
+                        try { audioRecord?.stop() } catch (_: Exception) {}
+                        audioRecord = null
+                        sherpaRecognizer = null
+                        partialText = ""
+                        status = "Распознавание приостановлено: приложение свёрнуто"
+                    }
+                }
+                Lifecycle.Event.ON_START -> {
+                    if (backgrounded && !userPaused) {
+                        backgrounded = false
+                        startAfterPermission = true
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(Unit) {
+        fullScreen = true
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            start()
+        } else permission.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
     LaunchedEffect(transcript, partialText, autoScroll) {
         if (autoScroll) scroll.animateScrollTo(scroll.maxValue)
     }
@@ -618,8 +672,10 @@ private fun DialogApp() {
     ) else if (dark) darkColorScheme(
         primary = Color(0xFF9CCBFF),
         secondary = Color(0xFFB7C9E2),
-        background = Color(0xFF101820),
-        surface = Color(0xFF19232D)
+        background = Color.Black,
+        surface = Color.Black,
+        onBackground = Color.White,
+        onSurface = Color.White
     ) else lightColorScheme(
         primary = Color(0xFF245B9A),
         secondary = Color(0xFF52749B),
@@ -715,6 +771,7 @@ private fun DialogApp() {
                                 Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(if (fullScreen) 22.dp else 24.dp)) {
                                     Text(listOf(transcript, partialText).filter { it.isNotBlank() }.joinToString(" "), fontSize = fontSize.sp,
                                         lineHeight = (fontSize * 1.35f).sp,
+                                        fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurface)
                                 }
                             }
@@ -759,10 +816,12 @@ private fun DialogApp() {
                                         onClick = {
                                             if (paused) {
                                                 paused = false
+                                                userPaused = false
                                                 start()
                                             } else {
                                                 listening = false
                                                 paused = true
+                                                userPaused = true
                                                 restartPending = false
                                                 recognitionHandler.removeCallbacksAndMessages(null)
                                                 restoreSystemSounds()
