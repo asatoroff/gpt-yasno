@@ -991,15 +991,34 @@ private fun applyVocabulary(value: String, dictionary: String): String {
 private fun formatSpeechText(value: String): String {
     var text = value.trim().replace(Regex("\\s+"), " ")
     if (text.isEmpty()) return text
+
     text = text.replace(Regex("\\s+([,.!?])"), "$1")
     text = text.replace(Regex("(?i)\\s+(но|однако|а)\\s+"), ", $1 ")
-    text = text.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+
+    // Если распознаватель уже вернул знак, сохраняем его.
     if (text.last() !in ".!?…") {
-        val lastWord = text.lowercase().trimEnd('.', ',', '!', '?').split(" ").lastOrNull()
-        val questionWords = setOf("кто", "что", "где", "куда", "откуда", "когда", "почему", "зачем", "как", "сколько", "какой", "какая", "какие", "ли")
-        text += if (lastWord in questionWords) "?" else "."
+        val normalized = text.lowercase().trim().trimEnd('.', ',', ';', ':')
+        val firstWord = normalized.substringBefore(" ")
+        val lastWord = normalized.substringAfterLast(" ")
+        val questionWords = setOf(
+            "кто", "что", "где", "куда", "откуда", "когда",
+            "почему", "зачем", "как", "сколько", "какой",
+            "какая", "какое", "какие", "чей", "чья", "чьё", "чьи"
+        )
+        val question = firstWord in questionWords || lastWord == "ли" ||
+            Regex("\\b(неужели|разве)\\b").containsMatchIn(normalized)
+        val exclamations = setOf("ой", "ах", "ух", "ура", "ого", "вау", "браво", "ай", "фу")
+        val exclamation = firstWord in exclamations ||
+            Regex("^(как же|ну и)\\b").containsMatchIn(normalized)
+
+        text += when {
+            question -> "?"
+            exclamation -> "!"
+            else -> "."
+        }
     }
-    return text
+
+    return text.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
 }
 
 @Composable
