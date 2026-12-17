@@ -31,6 +31,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -180,7 +182,6 @@ private fun DialogApp() {
         }
     }
 
-    BackHandler(enabled = fullScreen) { fullScreen = false }
 
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startAfterPermission = true
@@ -668,7 +669,18 @@ private fun DialogApp() {
                             Icons.Default.Mic,
                             contentDescription = if (listening) "Микрофон включён" else if (paused) "Микрофон на паузе" else "Микрофон выключен",
                             tint = if (listening) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Text(
+                            when {
+                                listening -> "Слушаю фразу"
+                                paused -> "Пауза"
+                                else -> "Микрофон выключен"
+                            },
+                            modifier = Modifier.weight(1f).padding(start = 8.dp),
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
                         )
                         IconButton(
                             onClick = {
@@ -699,9 +711,6 @@ private fun DialogApp() {
                                 contentDescription = if (listening) "Пауза" else "Продолжить"
                             )
                         }
-                        IconButton(onClick = { fullScreen = false }) {
-                            Icon(Icons.Default.FullscreenExit, contentDescription = "Выйти из полного экрана")
-                        }
                         IconButton(onClick = { fullScreen = false; tab = 1; showHistory = false }) {
                             Icon(Icons.Default.Settings, contentDescription = "Настройки")
                         }
@@ -721,7 +730,7 @@ private fun DialogApp() {
                         }
                     }
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        SegmentedButton(selected = tab == 0, onClick = { tab = 0 }, shape = SegmentedButtonDefaults.itemShape(0, 2)) {
+                        SegmentedButton(selected = tab == 0, onClick = { tab = 0; fullScreen = true }, shape = SegmentedButtonDefaults.itemShape(0, 2)) {
                             Text("Диалог")
                         }
                         SegmentedButton(selected = tab == 1, onClick = { tab = 1 }, shape = SegmentedButtonDefaults.itemShape(1, 2)) {
@@ -762,24 +771,18 @@ private fun DialogApp() {
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         elevation = CardDefaults.cardElevation(defaultElevation = if (dark) 0.dp else 3.dp)
                     ) {
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            if (transcript.isBlank() && partialText.isBlank()) {
-                                Column(
-                                    modifier = Modifier.align(Alignment.Center).padding(28.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Icon(Icons.Default.TextFields, contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
-                                        modifier = Modifier.size(46.dp))
-                                    Text("Слушаю собеседника…",
-                                        fontSize = 19.sp, fontWeight = FontWeight.SemiBold,
-                                        textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurface)
-                                    Text("Распознанная речь автоматически появится здесь",
-                                        fontSize = 14.sp, textAlign = TextAlign.Center,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Box(
+                            modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+                                detectTransformGestures { _, pan, _, _ ->
+                                    if (pan.y < -85f && kotlin.math.abs(pan.y) > kotlin.math.abs(pan.x) * 1.25f) {
+                                        transcript = ""
+                                        partialText = ""
+                                        status = "Экран очищен"
+                                    }
                                 }
-                            } else {
+                            }
+                        ) {
+                            if (transcript.isNotBlank() || partialText.isNotBlank()) {
                                 Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(if (fullScreen) 22.dp else 24.dp)) {
                                     Text(listOf(transcript, partialText).filter { it.isNotBlank() }.joinToString(" "), fontSize = fontSize.sp,
                                         lineHeight = (fontSize * 1.35f).sp,
